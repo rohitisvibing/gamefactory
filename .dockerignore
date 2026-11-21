@@ -1,0 +1,10 @@
+**/node_modules
+**/.next
+**/dist
+**/.venv
+**/__pycache__
+.data
+backend/.data
+web
+sandbox/node_modules
+.git

@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {
+      "name": "gameforge",
+      "credentials": [{ "accessKey": "gameforge", "secretKey": "gameforge-secret" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    },
+    { "name": "anonymous", "actions": ["Read:gameforge-public"] }
+  ]
+}
