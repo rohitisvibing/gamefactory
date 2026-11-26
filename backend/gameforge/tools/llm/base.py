@@ -69,7 +69,13 @@ def to_strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
             if "$ref" in node:
                 name = node["$ref"].split("/")[-1]
                 return walk(copy.deepcopy(defs[name]))
-            out = {k: walk(v) for k, v in node.items() if k not in _STRIP}
+            out = {}
+            for k, v in node.items():
+                if k == "properties" and isinstance(v, dict):
+                    # Keys here are field names (e.g. a field called "title"), not schema keywords.
+                    out[k] = {name: walk(sub) for name, sub in v.items()}
+                elif k not in _STRIP:
+                    out[k] = walk(v)
             if out.get("type") == "object" and "properties" in out:
                 out["additionalProperties"] = False
                 out["required"] = list(out["properties"].keys())

@@ -58,3 +58,21 @@ def test_strict_schema_is_self_contained():
     assert "$ref" not in text and "$defs" not in text
     assert schema["additionalProperties"] is False
     assert set(schema["required"]) == set(schema["properties"])
+
+
+def test_strict_schema_keeps_fields_named_like_keywords():
+    # Regression: a field literally called "title" was stripped along with schema "title" metadata.
+    import inspect
+
+    import gameforge.schemas as schemas_pkg
+    from pydantic import BaseModel
+
+    schema = to_strict_json_schema(GameSpec)
+    assert "title" in schema["properties"] and "title" in schema["required"]
+
+    mods = [m for _, m in inspect.getmembers(schemas_pkg, inspect.ismodule)] + [schemas_pkg]
+    models = {c for m in mods for _, c in inspect.getmembers(m, inspect.isclass)
+              if issubclass(c, BaseModel) and c is not BaseModel and c.__module__.startswith("gameforge.schemas")}
+    for model in models:
+        s = to_strict_json_schema(model)
+        assert set(s.get("properties", {})) == set(model.model_json_schema().get("properties", {})), model.__name__
