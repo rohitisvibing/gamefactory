@@ -26,14 +26,14 @@ class Budgets(BaseModel):
 class ProjectCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=3, max_length=8000)
-    genre: Literal["auto", "bubble_pop", "brick_breaker", "match_three", "endless_runner", "platformer"] = "auto"
+    genre: str = Field(default="auto", max_length=40, description="Optional genre hint ('auto' = infer from request)")
     theme: str = Field(default="", max_length=200)
     difficulty: Literal["easy", "normal", "hard"] = "normal"
     platform: Literal["web_desktop", "web_mobile", "web_responsive"] = "web_responsive"
-    level_count: int | None = Field(default=None, ge=3, le=60)
+    level_count: int | None = Field(default=None, ge=1, le=30)
     require_approval: bool = False
     max_fix_iterations: int | None = Field(default=None, ge=0, le=6)
-    inject_defect: Literal["none", "hooks_type_error", "level_floating"] = "none"
+    inject_defect: Literal["none", "code_type_error", "runtime_error"] = "none"
     budgets: Budgets | None = None
 
 

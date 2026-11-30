@@ -30,8 +30,9 @@ Example:
 
 ```bash
 curl -X POST localhost:8800/api/projects -H 'content-type: application/json' -d '{
-  "title": "Reef Pop",
-  "description": "Build me a colorful underwater Bubble Shooter game with progressive difficulty, animated bubbles, power-ups, and 20 levels.",
+  "title": "Lantern Knight",
+  "description": "A side-scrolling pixel-art platformer: a knight with a lantern explores a haunted castle. Double jump, ghosts, soul gems, a boss at the end of level 3. 3 levels.",
+  "genre": "auto",
   "difficulty": "normal",
   "require_approval": false,
   "inject_defect": "none"

@@ -9,7 +9,9 @@ import { ProvenanceBadge, StatusPill } from "@/components/gf/status";
 import { cn } from "@/lib/utils";
 
 type Report = { verdict: string; build_version: number; summary: Record<string, number>; unit_tests: { passed: number; total: number };
-  checks: { id: string; status: string; details: string }[]; metrics: Record<string, number> };
+  checks: { id: string; status: string; details: string }[]; metrics: Record<string, number>;
+  visual_review?: { matches_request: boolean; observed_genre: string; summary: string; quality_score: number;
+    requirement_checks: string[] } | null };
 
 export function PlayView() {
   const { id, project, graph, events } = useProject();
@@ -87,7 +89,24 @@ export function PlayView() {
           </h3>
           {report ? (
             <>
-              <div className="mb-2 text-muted-foreground">{report.summary.passed}/{report.summary.checks} checks · {report.unit_tests.passed}/{report.unit_tests.total} unit tests · {report.metrics.duration_s?.toFixed?.(0)}s playtest</div>
+              <div className="mb-2 text-muted-foreground">{report.summary.passed}/{report.summary.checks} checks · {report.unit_tests.passed}/{report.unit_tests.total} unit tests · {((report.metrics.duration_ms ?? 0) / 1000).toFixed(0)}s playtest</div>
+              {report.visual_review && (
+                <div className="mb-3 rounded-lg border border-border bg-background/40 p-2.5">
+                  <div className="mb-1 flex items-center gap-1.5 font-medium">
+                    {report.visual_review.matches_request ? <CheckCircle2 className="size-3.5 text-emerald-400" /> : <XCircle className="size-3.5 text-rose-400" />}
+                    Visual review · {report.visual_review.quality_score}/10
+                    <span className="ml-auto truncate text-muted-foreground">{report.visual_review.observed_genre}</span>
+                  </div>
+                  <p className="text-muted-foreground">{report.visual_review.summary}</p>
+                  {report.visual_review.requirement_checks.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5">
+                      {report.visual_review.requirement_checks.map((r, i) => (
+                        <li key={i} className={cn("font-mono text-[11px]", r.startsWith("OK") ? "text-emerald-300/90" : "text-amber-300/90")}>{r}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               <div className="space-y-1">
                 {report.checks.map((c) => (
                   <div key={c.id} className="flex items-start gap-1.5" title={c.details}>

@@ -10,18 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
-const GENRES = [
-  { id: "auto", label: "Auto-detect", note: "" },
-  { id: "bubble_pop", label: "Bubble Shooter", note: "full pipeline" },
-  { id: "brick_breaker", label: "Brick Breaker", note: "maps to bubble_pop for now" },
-  { id: "match_three", label: "Match Three", note: "maps to bubble_pop for now" },
-  { id: "endless_runner", label: "Endless Runner", note: "maps to bubble_pop for now" },
-  { id: "platformer", label: "Platformer", note: "maps to bubble_pop for now" },
-];
 const EXAMPLES = [
-  { title: "Reef Pop", description: "Build me a colorful underwater Bubble Shooter game with progressive difficulty, animated bubbles, power-ups, and 20 levels.", theme: "underwater coral reef" },
-  { title: "Nebula Burst", description: "A neon deep-space bubble shooter with bomb and lightning power-ups and 15 increasingly tough levels.", theme: "deep space" },
-  { title: "Sugar Rush", description: "A sweet candy-land bubble popper for kids, easy difficulty, rainbow power-ups, 10 levels.", theme: "candy land" },
+  { title: "Lantern Knight", description: "A side-scrolling pixel-art platformer where a small knight with a lantern explores a haunted castle. Double jump, wall slide, ghosts that only move when you look away, collectible soul gems, a boss at the end of level 3. 3 levels.", theme: "haunted castle at night" },
+  { title: "Orbital Defense", description: "A top-down arena shooter: pilot a tiny ship around a planet, aim with the mouse and shoot waves of alien drones. Shield pickups, a dash with cooldown, and a mothership boss on the final wave. 5 waves.", theme: "neon deep space" },
+  { title: "Garden Merge", description: "A cozy grid puzzle: drag to swap seed tiles, match 3 or more to grow flowers, chain combos to fill the bloom meter before you run out of moves. 6 levels.", theme: "watercolor cottage garden" },
 ];
 
 function Select({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: { id: string; label: string }[] }) {
@@ -88,21 +80,21 @@ export function NewGameView() {
       <form onSubmit={submit} className="mt-5 space-y-5 rounded-xl border border-border bg-card/50 p-5">
         <div className="grid gap-2">
           <Label htmlFor="title">Game title</Label>
-          <Input id="title" required maxLength={200} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Reef Pop" />
+          <Input id="title" required maxLength={200} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Lantern Knight" />
         </div>
         <div className="grid gap-2">
           <Label htmlFor="desc">Description</Label>
           <Textarea id="desc" required minLength={3} rows={5} value={f.description} onChange={(e) => set("description", e.target.value)}
-            placeholder="Build me a colorful underwater Bubble Shooter game with progressive difficulty, animated bubbles, power-ups, and 20 levels." />
+            placeholder="Describe the 2D game you want: genre, how it plays, controls, characters, setting, levels, anything that must be in it." />
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-2">
-            <Label>Genre</Label>
-            <Select value={f.genre} onChange={(v) => set("genre", v)} options={GENRES.map((g) => ({ id: g.id, label: g.note ? `${g.label} (${g.note})` : g.label }))} />
+            <Label htmlFor="genre">Genre (optional)</Label>
+            <Input id="genre" maxLength={40} value={f.genre === "auto" ? "" : f.genre} onChange={(e) => set("genre", e.target.value || "auto")} placeholder="inferred from the description" />
           </div>
           <div className="grid gap-2">
             <Label htmlFor="theme">Visual theme</Label>
-            <Input id="theme" value={f.theme} onChange={(e) => set("theme", e.target.value)} placeholder="underwater coral reef" />
+            <Input id="theme" value={f.theme} onChange={(e) => set("theme", e.target.value)} placeholder="haunted castle at night" />
           </div>
           <div className="grid gap-2">
             <Label>Difficulty</Label>
@@ -144,7 +136,7 @@ export function NewGameView() {
           <div className="grid gap-4 rounded-lg border border-border bg-background/40 p-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="lc">Level count override</Label>
-              <Input id="lc" type="number" min={3} max={60} value={f.level_count} onChange={(e) => set("level_count", e.target.value)} placeholder="from description" />
+              <Input id="lc" type="number" min={1} max={30} value={f.level_count} onChange={(e) => set("level_count", e.target.value)} placeholder="from description" />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="fx">Max QA fix iterations</Label>
@@ -152,13 +144,13 @@ export function NewGameView() {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="cost">Cost budget (USD, project)</Label>
-              <Input id="cost" type="number" min={0} step="0.5" value={f.max_cost} onChange={(e) => set("max_cost", e.target.value)} placeholder="default 25" />
+              <Input id="cost" type="number" min={0} step="0.5" value={f.max_cost} onChange={(e) => set("max_cost", e.target.value)} placeholder="default 5" />
             </div>
             <div className="grid gap-2">
               <Label>QA self-test (inject a defect)</Label>
               <Select value={f.inject_defect} onChange={(v) => set("inject_defect", v)} options={[
-                { id: "none", label: "None" }, { id: "hooks_type_error", label: "Type error in gameplay hooks" },
-                { id: "level_floating", label: "Floating bubbles in level 2" }]} />
+                { id: "none", label: "None" }, { id: "code_type_error", label: "Type error in the game code" },
+                { id: "runtime_error", label: "Runtime exception during play" }]} />
             </div>
             <label className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 sm:col-span-2">
               <div>

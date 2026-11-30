@@ -1,16 +1,18 @@
 # GameForge — an autonomous game software factory
 
-Submit a natural-language game idea. A workforce of eleven specialised agents writes the spec, plans the
-production, designs mechanics, levels and art, generates assets, assembles a Phaser game, type-checks, unit-tests
-and **plays it in a real browser**, routes bugs back to the agent responsible, and releases a playable build.
+Describe any 2D game in plain language. A workforce of nine specialised agents writes the spec, designs the game
+(rules, entities, controls, levels, art list), generates the art, **writes the game's entire source code**,
+type-checks, builds and **plays it in a real browser**, reviews the screenshots against your request, routes bugs
+back to the agent responsible, and releases a playable build. There is no fixed engine or genre template: a
+platformer request produces a platformer, a twin-stick shooter request produces a twin-stick shooter.
 All of it runs in the background on durable workers. The control room shows every task, artifact, tool call and log
 as it happens.
 
 ```
-request ─▶ Spec ─▶ Architect ─▶ ┌ Game Designer ─▶ Mechanics ───────┐
-                                ├ Art Director  ─▶ Asset Generator ─┼─▶ Assembly ─▶ QA ─▶ [approval] ─▶ Release ─▶ ▶ play
-                                └ Level Designer ─▶ Level Generator ┘          ▲      │
-                                                                               └ fix loop (bugs → owning agents)
+request ─▶ Spec ─▶ Architect ─▶ Game Designer ─┬▶ Art Director ─▶ Asset Generator ──────────┐
+                                               └▶ Gameplay Engineer (writes + self-tests code) ┴▶ Assembly ─▶ QA ─▶ [approval] ─▶ Release
+                                                          ▲                                                    │
+                                                          └────────── fix loop (bugs + screenshots) ───────────┘
 ```
 
 ## Quick start
@@ -18,7 +20,7 @@ request ─▶ Spec ─▶ Architect ─▶ ┌ Game Designer ─▶ Mechanics �
 Requirements: Docker (with Compose). Docker Desktop on macOS works.
 
 ```bash
-cp .env.example .env          # optionally add ANTHROPIC_API_KEY / OPENAI_API_KEY
+cp .env.example .env          # add ANTHROPIC_API_KEY (required); GEMINI_API_KEY or OPENAI_API_KEY for art
 make up                       # builds the sandbox image + api, 2 workers, web, postgres, s3
 open http://localhost:3300    # dashboard          (API docs: http://localhost:8800/docs)
 ```
@@ -28,10 +30,10 @@ avoid ports already in use on the development machine. Change them via `WEB_HOST
 `POSTGRES_HOST_PORT` and `S3_HOST_PORT`. If you change the API port, also set `PUBLIC_API_URL`,
 `NEXT_PUBLIC_API_URL` and `CORS_ORIGINS`.
 
-Then click **Create new game**, pick an example (for example *Reef Pop*), and submit. You land back on the
+Then click **Create new game**, describe a game (or pick an example such as *Lantern Knight*), and submit. You land back on the
 dashboard right away. Open the job to watch the DAG fill in live, click any agent to inspect it, browse the
-artifacts, and play the game on the **Play** tab once Assembly finishes. A full run takes about 1–2 minutes
-without LLM keys; QA's browser playtest is the longest step. Run several jobs at once: workers share the queue.
+artifacts, and play the game on the **Play** tab once Assembly finishes. A full run usually takes 10-25 minutes; writing and
+self-testing the game code is the longest step. Run several jobs at once: workers share the queue.
 
 ### Local development (without containerising the app)
 
@@ -48,10 +50,11 @@ See `.env.example` for the full list. Key ones:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | `auto` | `anthropic` / `openai` (any OpenAI-compatible endpoint) / `deterministic`; `auto` picks whichever key is set |
+| `LLM_PROVIDER` | `auto` | `anthropic` / `openai` (any OpenAI-compatible endpoint); `auto` picks whichever key is set. An LLM is required |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | –, `claude-opus-5-5` | Claude provider (official SDK; structured outputs and the server-side refusal fallback) |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_LLM_MODEL` | – | OpenAI-compatible chat provider |
-| `IMAGE_PROVIDER`, `IMAGE_MODEL`, `IMAGE_API_KEY`, `IMAGE_BASE_URL` | `auto`, `gpt-image-1` | Image generation; falls back to the procedural renderer |
+| `IMAGE_PROVIDER`, `IMAGE_MODEL`, `IMAGE_API_KEY`, `IMAGE_BASE_URL` | `auto`, `gpt-image-1` | Image generation: `openai` / `gemini` / `procedural`; `auto` picks OpenAI, then Gemini, then the procedural renderer |
+| `GEMINI_API_KEY`, `GEMINI_IMAGE_MODEL`, `GEMINI_IMAGE_API` | –, `gemini-nano-banana-2.1`, `interactions` | Google Gemini (Nano Banana) image generation; use `generate_content` for legacy models |
 | `SANDBOX_MODE` | `docker` | `docker` (isolated) or `local` (dev-only subprocess, **not** isolated) |
 | `SANDBOX_CPUS`, `SANDBOX_MEMORY`, `SANDBOX_TIMEOUT_SECONDS` | `2`, `2g`, `600` | Sandbox limits |
 | `WORKER_CONCURRENCY`, `WORKER_REPLICAS`, `LEASE_SECONDS` | `4`, `2`, `90` | Throughput and crash recovery |
@@ -74,21 +77,28 @@ manual approval gate, manual retry, and owner-routed fix loops with superseding 
 secrets redacted. Also: token, cost, call and image budgets, task timeouts, Pydantic-validated structured outputs
 with repair re-prompts, versioned artifacts with provenance and validation status, project memory, and live logs.
 
-**Agents.** All eleven, each with an LLM strategy and a clearly labelled deterministic strategy. The Mechanics agent
-writes `hooks.ts` against a typed extension API and type-checks it in the sandbox (LLM output gets repair loops).
+**Agents.** Spec, Architect, Game Designer, Art Director, Asset Generator, Gameplay Engineer, Assembly, QA, Release.
+Every design and code agent needs an LLM; there is no rule-based or template fallback (without a provider the
+project fails at the spec step with a clear message).
 
-**Assets.** A pluggable image provider: the OpenAI Images API, or a procedural Pillow renderer labelled
-`procedural`. Processing covers trim/square, circular masks for bubbles, cover-fit backgrounds, transparency and
-dimension validation, PNG/JPEG optimisation, and a bubble sprite sheet with atlas.
+**No fixed engine.** The Gameplay Engineer writes all of the game - scenes, entities, rules, every level, controls,
+HUD, pause and end screens - in TypeScript on Phaser 3.90. It verifies its own code in the sandbox (strict `tsc`,
+unit tests, production build and a short browser playtest with placeholder art) and repairs failures before
+handing over. The only shared code is `@gameforge/kit` (`packages/kit`): boot/scaling, generated-asset loading,
+buttons/labels, synthesised sound effects, persistence and the QA TestBridge. `packages/kit/CONTRACT.md` is the
+contract each game follows so QA can play it; `packages/kit/example/` is a small reference game.
 
-**Runtime (`packages/runtime`).** A Phaser 3 framework: scene flow (boot/menu/play/result), responsive scaling,
-synthesised WebAudio SFX, scoring with combos, lives, save state, pause, menus, game-over and victory screens, and a
-QA TestBridge. The complete **Bubble Pop** plugin has hex grid, wall bounces, snapping, match-3, floating drops,
-ceiling descent, next-bubble/swap, an aim guide, bomb/rainbow/lightning/fireball power-ups, stones, star ratings,
-particles and tweens. It has 21 unit tests.
+**Assets.** The designer decides which images the game needs (player, enemies, tiles, items, backgrounds, icons).
+A pluggable image provider renders them: Google Gemini image generation, the OpenAI Images API, or procedural
+placeholder art labelled `procedural`. Gemini can't output transparency, so sprites are generated on a flat
+magenta backdrop that is keyed out locally (border-connected flood fill plus edge colour un-mixing). Processing
+trims, fits each image to its designed size (aspect preserved), masks round assets and validates the result.
 
-**QA.** Static analysis, Vitest (runtime + generated level validation + hook contract tests), and a Playwright
-playtest in sandboxed Chromium with 16 playtest checks and screenshots. QA routes bugs to the owning agents.
+**QA.** Strict type-check, Vitest, and a genre-agnostic Playwright playtest in sandboxed Chromium that plays the
+game with the controls it declares (every input must change the game state, 30 s of play, pause, level complete,
+victory, game over, mobile layout, console errors). Then a **visual review**: Claude sees the screenshots next to
+the original request and must confirm it is recognisably the requested game, checking each must-have. Mismatches
+and bugs go back to the Gameplay Engineer (with the screenshots) or the Asset Generator.
 
 **Release.** QA verdict verification, a release bundle, and deploy adapters (local preview, S3 static site, Vercel).
 A deployment is reported as public only after its URL is verified reachable. Local previews are always labelled
@@ -108,43 +118,46 @@ screenshots, and agent/harness configuration.
 | Anthropic Claude (`ANTHROPIC_API_KEY`) | Implemented with the official SDK (structured JSON-schema output, effort, refusal fallback). **Not exercised in this build: no key was available.** |
 | OpenAI-compatible chat (`OPENAI_API_KEY`) | Implemented over HTTP (`response_format: json_schema`). Not exercised live. |
 | OpenAI Images (`OPENAI_API_KEY` / `IMAGE_API_KEY`) | Implemented (`/images/generations`, transparent backgrounds). Not exercised live. |
+| Google Gemini images (`GEMINI_API_KEY`) | Implemented (Interactions API with image output and aspect ratio; legacy `generateContent`; backdrop keying). Not exercised live. |
 | Vercel (`VERCEL_TOKEN`) | Implemented (v13 deployments with inline files, readiness polling, reachability probe). Not exercised live. |
 | S3 static hosting (`DEPLOY_S3_*`) | Implemented with a reachability check. Not exercised live. |
 
-Without credentials, the deterministic and procedural strategies run the full pipeline end to end. Their artifacts
-are labelled `deterministic` or `procedural`, never `ai`.
+An LLM provider is required to generate games. Without an image key the art is procedural placeholder art,
+labelled `procedural`, never `ai`.
 
 ## Automated tests (results from this build)
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend unit | `make test-unit` | **64 passed** (level generator/validator across all patterns and seeds, spec parsing, plan validation, schema conversion, image processing, bug routing) |
-| Runtime unit | `make test-runtime` | **21 passed** (hex grid, physics, matching, power-ups, planner, scoring) and a clean `tsc` |
-| Integration | `make test-integration` | **5 passed in 64s** (exclusive concurrent claims, lease expiry reclaim, reclaim-after-cancel, cancellation, full pipeline with an injected defect → fix loop → QA pass → release) |
-| Generated game, per project | run by the QA agent | e.g. Reef Pop: 46/46 unit tests, 18/18 checks (16 playtest + typecheck + unit tests) |
-| Web | `make lint`, `npm run build` | clean |
+| Backend unit | `make test-unit` | **31 passed** (design validation, code policy checks, edit application, file ordering, asset processing and keying, Gemini/Anthropic providers incl. stream retries, routing, host-suspend detection, schemas) |
+| Kit + example | `make test-kit` | strict `tsc` clean and `vite build` of the kit with its example game |
+| Integration | `make test-integration` | **5 passed** (about 2-4 min) (exclusive claims, lease reclaim, reclaim-after-cancel, cancellation, and a full pipeline with a scripted LLM: sandbox self-test → build → QA catches an injected type error → Gameplay Engineer fix → playtest + visual review pass → release) |
+| Web | `npm run lint`, `tsc` | clean |
 
-Manual end-to-end verification covered:
-* two concurrent projects;
-* a worker killed mid-QA (task reclaimed after lease expiry and completed as attempt 2);
-* both QA self-test defects (`hooks_type_error`, `level_floating`) caught, routed and fixed;
-* the approval gate;
-* the full Docker Compose stack.
+Live runs (Claude Sonnet 5.5 + Gemini; costs are estimates from the price table in `tools/llm/base.py`):
+
+* **Lantern Knight** (platformer): released, 18/18 checks, about $1.53. Reviewed under an earlier, weaker QA gate: the
+  review listed the exit door as MISSING (it exists in the code but was off screen) and that did not block release.
+  The released build also has leftover magenta in its windows. It has not been re-run under the current gate.
+* **Garden Merge** (match-3): **not released**, about $2.18. All 12 must-haves were confirmed (8-9 on screen, the rest
+  by reading the source), but QA rejected the build because the grid overlaps the board frame. The repair could not
+  be verified: the sandbox build was killed for lack of memory (exit 137, Docker VM 5.8 GB shared with other stacks).
+
+No game has yet been released end to end under the current QA gate.
 
 ## Known limitations
 
-* Only the **Bubble Pop** template has a complete generation pipeline. Brick Breaker, Match Three, Endless Runner
-  and Platformer requests are mapped to Bubble Pop, and the architect records this in `architecture.md`. The
-  runtime's `GenrePlugin` interface is the extension point.
-* The LLM, image and hosting provider integrations have not been run against live accounts (see the table above).
+* 2D only (Phaser 3). Games are single-player and run in the browser.
+* Generated games are as good as the model's code: the sandbox self-test, playtest and visual review catch
+  crashes, broken flows, unresponsive controls and games that don't match the request, but not every balance or
+  fun problem. A request can fail after `MAX_FIX_ITERATIONS` correction loops; there is no fallback game.
+* QA reaches the end screens through each game's own `debugWin`/`debugLose` hooks (recorded in the report); it does
+  not prove every level is beatable by a human.
 * Reference images are stored as artifacts but not yet passed to the Art Director or image models.
-* The `victory` playtest check reaches the final level's end state with an explicit debug control
-  (`debugClearBoard`), and the report records this. Levels 1–3 are cleared by the bot through real input.
 * Workers need the Docker socket to start sandboxes, which is a privileged host capability. In production use a
   rootless or remote Docker daemon, gVisor, or Firecracker (for example, a sandbox service).
 * Single tenant: there is no authentication or authorisation on the API/UI yet.
-* Audio is synthesised SFX only (no music track). Web fonts load from Google Fonts when online, otherwise a system
-  font stack is used.
+* Audio is synthesised SFX only (no music track).
 
 ## Recommended next milestones
 
@@ -162,8 +175,8 @@ Manual end-to-end verification covered:
 
 ```
 backend/            FastAPI API, orchestrator, workers, harness, agents, providers, sandbox executor, alembic, tests
-packages/runtime/   @gameforge/runtime — Phaser 3 framework + bubble-pop plugin (+ unit tests)
-packages/templates/ Vite game templates instantiated by the Assembly agent
+packages/kit/       @gameforge/kit — thin Phaser helpers + QA bridge, CONTRACT.md, example game
+packages/templates/ generic Vite game project the Assembly agent fills with generated code and art
 qa/                 Playwright playtest driven by the QA agent inside the sandbox
 sandbox/            Isolated build/test image (Node, Vite, TS, Vitest, Playwright/Chromium)
 web/                Next.js + Tailwind + shadcn/ui + React Flow control room

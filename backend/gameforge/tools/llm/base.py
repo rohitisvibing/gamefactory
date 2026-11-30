@@ -46,9 +46,10 @@ class LLMRefusal(LLMError):
     pass
 
 
-def estimate_cost(model: str, tin: int, tout: int) -> float:
+def estimate_cost(model: str, tin: int, tout: int, cache_write: int = 0, cache_read: int = 0) -> float:
+    """`tin` excludes cached tokens. Cache writes cost 1.25x and cache reads 0.1x the input price."""
     pin, pout = DEFAULT_PRICING.get(model, (0.0, 0.0))
-    return (tin * pin + tout * pout) / 1_000_000
+    return (tin * pin + cache_write * pin * 1.25 + cache_read * pin * 0.1 + tout * pout) / 1_000_000
 
 
 _STRIP = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength",
@@ -87,27 +88,36 @@ def to_strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
     return walk(raw)
 
 
+# An image attached to a prompt: (media_type, bytes), e.g. ("image/png", b"...").
+ImageInput = tuple[str, bytes]
+
+# Put this marker in a prompt to make everything before it a cacheable prefix (Anthropic prompt caching).
+# Providers without caching simply drop the marker.
+CACHE_BREAK = "\n<<<GF_CACHE_BREAK>>>\n"
+
+
 class LLMProvider(ABC):
     name: str
     model: str
 
     @abstractmethod
     def _complete_json(self, system: str, prompt: str, schema: dict[str, Any], max_tokens: int,
-                       effort: str) -> tuple[str, LLMUsage]:
-        """Return raw JSON text constrained to `schema` plus usage."""
+                       effort: str, images: list[ImageInput] | None = None) -> tuple[str, LLMUsage]:
+        """Return raw JSON text constrained to `schema` plus usage. `images` are attached to the user turn."""
 
     @abstractmethod
     def complete_text(self, system: str, prompt: str, max_tokens: int = 8000, effort: str = "medium") -> tuple[str, LLMUsage]:
         ...
 
     def structured(self, system: str, prompt: str, output: type[T], *, max_tokens: int = 16000,
-                   effort: str = "medium", repair_attempts: int = 2) -> tuple[T, LLMUsage]:
+                   effort: str = "medium", repair_attempts: int = 2,
+                   images: list[ImageInput] | None = None) -> tuple[T, LLMUsage]:
         schema = to_strict_json_schema(output)
         total = LLMUsage(provider=self.name, model=self.model)
         current_prompt = prompt
         last_err: Exception | None = None
         for attempt in range(repair_attempts + 1):
-            raw, usage = self._complete_json(system, current_prompt, schema, max_tokens, effort)
+            raw, usage = self._complete_json(system, current_prompt, schema, max_tokens, effort, images)
             total.add(usage)
             try:
                 return output.model_validate(json.loads(raw)), total

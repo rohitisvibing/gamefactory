@@ -1,4 +1,4 @@
-.PHONY: help up down logs sandbox-image infra migrate api worker web test test-unit test-runtime test-integration lint
+.PHONY: help up down logs sandbox-image infra migrate api worker web test test-unit test-kit test-integration lint
 
 help:
 	@echo "make up               - build and start the full stack (postgres, s3, api, 2 workers, web)"
@@ -6,7 +6,7 @@ help:
 	@echo "make infra            - start only postgres + s3 (for local development)"
 	@echo "make sandbox-image    - build the isolated build/QA sandbox image"
 	@echo "make api|worker|web   - run a component locally against 'make infra'"
-	@echo "make test             - backend unit tests + runtime/template unit tests"
+	@echo "make test             - backend unit tests + kit/example type-check and build"
 	@echo "make test-integration - queue, lease recovery and full pipeline tests (needs infra + sandbox image)"
 
 up: sandbox-image
@@ -39,14 +39,17 @@ worker:
 web:
 	cd web && npm install && npm run dev -- -p 3300
 
-test: test-unit test-runtime
+test: test-unit test-kit
 
 test-unit:
 	cd backend && uv run pytest -q tests/unit
 
-test-runtime:
+test-kit:
 	cd sandbox && npm install --no-audit --no-fund
-	cd packages/runtime && ln -sfn ../../sandbox/node_modules node_modules && ./node_modules/.bin/tsc -p . && ./node_modules/.bin/vitest run
+	rm -rf .data/kit-check && mkdir -p .data && cp -R packages/templates/game .data/kit-check
+	cp -R packages/kit/src .data/kit-check/src/kit && cp -R packages/kit/example/src/game .data/kit-check/src/game
+	cd .data/kit-check && ln -sfn ../../sandbox/node_modules node_modules && ./node_modules/.bin/tsc --noEmit -p . \
+		&& ./node_modules/.bin/vite build
 
 test-integration:
 	cd backend && GAMEFORGE_INTEGRATION=1 uv run pytest -q tests/integration

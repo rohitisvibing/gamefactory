@@ -26,7 +26,7 @@ from gameforge.orchestrator.pipeline import (
     validate_plan,
 )
 
-FIXABLE_AGENTS = {"mechanics", "asset_gen", "levels", "designer", "art_director", "level_designer"}
+FIXABLE_AGENTS = {"gameplay", "asset_gen"}
 ACTIVE = ("pending", "ready", "running", "awaiting_approval")
 
 

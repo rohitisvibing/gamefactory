@@ -60,7 +60,7 @@ export function SettingsView() {
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           {[
             { k: "LLM", v: env.llm_provider, m: env.llm_provider === "deterministic" ? "rule-based fallback" : env.llm_model, ok: env.llm_provider !== "deterministic", hint: "ANTHROPIC_API_KEY or OPENAI_API_KEY (+ OPENAI_BASE_URL for compatible endpoints)" },
-            { k: "Image generation", v: env.image_provider, m: env.image_provider === "procedural" ? "Pillow renderer (labelled procedural)" : env.image_model, ok: env.image_provider !== "procedural", hint: "OPENAI_API_KEY or IMAGE_API_KEY (+ IMAGE_BASE_URL)" },
+            { k: "Image generation", v: env.image_provider, m: env.image_provider === "procedural" ? "Pillow renderer (labelled procedural)" : env.image_model, ok: env.image_provider !== "procedural", hint: "OPENAI_API_KEY / IMAGE_API_KEY (+ IMAGE_BASE_URL), or GEMINI_API_KEY; IMAGE_PROVIDER picks one" },
             { k: "Sandbox", v: env.sandbox_mode, m: status?.sandbox.message ?? "", ok: env.sandbox_mode === "docker" && !!status?.sandbox.available, hint: "SANDBOX_MODE=docker and build the gameforge-sandbox image" },
             { k: "Deployment", v: env.deploy_provider, m: status?.deploy.message ?? "", ok: env.deploy_provider !== "local" && !!status?.deploy.configured, hint: "DEPLOY_PROVIDER=vercel (VERCEL_TOKEN) or s3 (DEPLOY_S3_*)" },
           ].map((p) => (

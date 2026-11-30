@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     image_model: str = "gpt-image-1"
     image_api_key: str | None = None
     image_base_url: str | None = None
+    gemini_api_key: str | None = None
+    gemini_image_model: str = "gemini-nano-banana-2.1"
+    gemini_image_api: str = "interactions"  # interactions | generate_content (legacy models)
+    gemini_image_size: str = "1K"
+    gemini_image_cost_usd: float = 0.04
+    gemini_base_url: str | None = None
 
     sandbox_mode: str = "docker"
     sandbox_image: str = "gameforge-sandbox:latest"
@@ -59,7 +65,7 @@ class Settings(BaseSettings):
     deploy_s3_bucket: str | None = None
     deploy_s3_public_base_url: str | None = None
 
-    runtime_dir: str = str(REPO_ROOT / "packages" / "runtime")
+    kit_dir: str = str(REPO_ROOT / "packages" / "kit")
     templates_dir: str = str(REPO_ROOT / "packages" / "templates")
     qa_dir: str = str(REPO_ROOT / "qa")
 
@@ -67,7 +73,7 @@ class Settings(BaseSettings):
 
     def model_post_init(self, __context) -> None:  # noqa: ANN001
         # Relative paths in .env are resolved against the repository root, not the process cwd.
-        for name in ("workspace_root", "runtime_dir", "templates_dir", "qa_dir", "sandbox_local_deps"):
+        for name in ("workspace_root", "kit_dir", "templates_dir", "qa_dir", "sandbox_local_deps"):
             p = Path(getattr(self, name))
             if not p.is_absolute():
                 object.__setattr__(self, name, str((REPO_ROOT / p).resolve()))

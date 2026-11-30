@@ -25,12 +25,22 @@ class BaseAgent:
     uses_llm: ClassVar[bool] = True
 
     SYSTEM_PREAMBLE = (
-        "You are a specialised agent inside GameForge, an autonomous game production studio. "
-        "You receive structured artifacts from other agents and must return only the structured output requested. "
-        "Make reasonable, concrete decisions instead of asking questions. Games are 2D browser games built on a "
-        "reusable Phaser 3 runtime with templates (bubble_pop is fully supported; brick_breaker and match_three are "
-        "simpler templates)."
+        "You are a specialised agent inside GameForge, an autonomous game production studio that builds complete 2D "
+        "browser games from a natural-language request. You receive structured artifacts from other agents and must "
+        "return only the structured output requested. Make concrete decisions instead of asking questions. The game "
+        "must be the game the user described (its genre, mechanics, controls, setting and every explicit "
+        "requirement), not a generic template. Games are written in TypeScript on Phaser 3 with a thin helper kit "
+        "(boot, asset loading, buttons, sound effects, QA bridge); all gameplay is custom per game."
     )
+
+    @staticmethod
+    def require_llm(ctx: AgentContext) -> None:
+        if not ctx.has_llm:
+            from gameforge.harness.context import NonRetryableError
+
+            raise NonRetryableError(
+                "GameForge generates each game with an LLM and has no template fallback. Configure a provider "
+                "(ANTHROPIC_API_KEY, or OPENAI_API_KEY with an OpenAI-compatible model) and retry.")
 
     def run(self, ctx: AgentContext) -> AgentResult:  # pragma: no cover - interface
         raise NotImplementedError
@@ -40,5 +50,5 @@ class BaseAgent:
         bugs = ctx.task_input.get("bugs") or []
         if not bugs:
             return ""
-        lines = [f"- [{b.get('severity')}] {b.get('title')}: {b.get('details')}" for b in bugs]
+        lines = [f"- [{b.get('severity')}] ({b.get('check')}) {b.get('title')}: {b.get('details')}" for b in bugs]
         return "QA reported these bugs that you own and must fix:\n" + "\n".join(lines)

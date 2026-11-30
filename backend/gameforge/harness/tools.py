@@ -31,12 +31,10 @@ DEFAULT_PERMISSIONS: dict[str, list[str]] = {
     "architect": ["llm", "artifacts"],
     "designer": ["llm", "artifacts"],
     "art_director": ["llm", "artifacts"],
-    "level_designer": ["llm", "artifacts"],
-    "mechanics": ["llm", "artifacts", "filesystem", "test_runner"],
     "asset_gen": ["image_gen", "image_processing", "artifacts"],
-    "levels": ["llm", "artifacts"],
+    "gameplay": ["llm", "artifacts", "filesystem", "code_executor", "test_runner"],
     "assembly": ["artifacts", "filesystem", "code_executor", "test_runner", "git"],
-    "qa": ["artifacts", "filesystem", "test_runner", "browser", "code_executor"],
+    "qa": ["llm", "artifacts", "filesystem", "test_runner", "browser", "code_executor"],
     "release": ["artifacts", "deploy"],
 }
 
@@ -88,6 +86,8 @@ class ToolCallRecorder:
         ms = int((time.monotonic() - self.t0) * 1000)
         status = "error" if exc else "ok"
         result = {"error": str(exc)[:2000]} if exc else _summarize(self.result)
+        if exc and "cost_usd" in self.result:  # failed calls are still billed: keep their (estimated) cost
+            result["cost_usd"] = self.result["cost_usd"]
         with session_scope() as s:
             tc = s.get(ToolCall, self.id)
             if tc:

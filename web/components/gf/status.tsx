@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import {
-  Boxes, Brush, ClipboardList, Code2, FlaskConical, Hammer, ImagePlus, Layers, Map, Rocket, Sparkles, Workflow,
+  Boxes, Brush, ClipboardList, Code2, FlaskConical, Hammer, ImagePlus, Rocket, Sparkles, Workflow,
 } from "lucide-react";
 
 export const STATUS_STYLES: Record<string, { dot: string; text: string; bg: string; label: string }> = {
@@ -27,8 +27,8 @@ export function StatusPill({ status, className }: { status: string; className?: 
 }
 
 export const AGENT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  spec: ClipboardList, architect: Workflow, designer: Sparkles, art_director: Brush, level_designer: Map,
-  mechanics: Code2, asset_gen: ImagePlus, levels: Layers, assembly: Hammer, qa: FlaskConical, release: Rocket,
+  spec: ClipboardList, architect: Workflow, designer: Sparkles, art_director: Brush, gameplay: Code2,
+  asset_gen: ImagePlus, assembly: Hammer, qa: FlaskConical, release: Rocket,
 };
 
 export function AgentIcon({ agent, className }: { agent: string; className?: string }) {

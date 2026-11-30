@@ -27,6 +27,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(nam
 log = logging.getLogger("gameforge.worker")
 
 
+def suspended_for(last: float, now: float, interval: float) -> float:
+    """Seconds of unexplained wall-clock gap since the previous heartbeat (0 if none)."""
+    gap = now - last - interval
+    return gap if gap > max(15.0, interval) else 0.0
+
+
 class Worker:
     def __init__(self) -> None:
         self.s = get_settings()
@@ -47,7 +53,17 @@ class Worker:
 
     # ------------------------------------------------------------------ loops
     def heartbeat_loop(self) -> None:
-        while not self.stop.wait(max(5, self.s.lease_seconds // 3)):
+        interval = max(5, self.s.lease_seconds // 3)
+        last = time.time()
+        while not self.stop.wait(interval):
+            now = time.time()
+            suspended = suspended_for(last, now, interval)
+            last = now
+            if suspended:
+                # The host (or Docker VM) was asleep: every worker's leases look expired. Renew ours first and give
+                # peers one round to renew theirs before reclaiming anything.
+                log.warning("wall clock jumped %.0fs (host suspended?); renewing leases, skipping reclaim this round",
+                            suspended)
             try:
                 with session_scope() as s:
                     with self.lock:
@@ -60,7 +76,8 @@ class Worker:
                     if hb:
                         hb.last_seen = utcnow()
                         hb.active_tasks = len(items)
-                    queue.reclaim_expired(s)
+                    if not suspended:
+                        queue.reclaim_expired(s)
             except Exception:  # noqa: BLE001
                 log.exception("heartbeat failed")
 

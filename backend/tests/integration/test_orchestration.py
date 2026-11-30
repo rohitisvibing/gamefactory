@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 
 def make_project(**opts):
     with session_scope() as s:
-        p = service.create_project(s, title="Test Pop", request="underwater bubble shooter with power-ups, 5 levels",
+        p = service.create_project(s, title="Star Catcher", request="catch falling stars and dodge rocks, 3 levels",
                                    difficulty="easy", options=opts)
         return p.id
 
@@ -88,15 +88,20 @@ def test_cancel_marks_pending_tasks_cancelled():
         assert s.get(Project, pid).status == "cancelled"
 
 
-def test_full_pipeline_with_injected_defect_fix_loop():
-    """End-to-end: request -> agents -> build -> QA catches injected type error -> fix -> QA pass -> release."""
+def test_full_pipeline_with_injected_defect_fix_loop(monkeypatch):
+    """End-to-end with a scripted LLM: request -> agents -> sandbox self-test -> build -> QA catches the injected
+    type error -> gameplay fix -> rebuild -> QA pass (playtest + visual review) -> release."""
+    from gameforge.harness import runner
     from gameforge.worker.__main__ import Worker
+    from tests.integration.scripted_llm import ScriptedLLM
 
-    pid = make_project(inject_defect="hooks_type_error", level_count=4)
+    monkeypatch.setattr(runner, "resolve_llm_provider_name", lambda: "anthropic")
+    monkeypatch.setattr(runner, "build_llm", lambda *_a, **_k: ScriptedLLM())
+    pid = make_project(inject_defect="code_type_error")
     w = Worker()
     th = threading.Thread(target=w.main, daemon=True)
     th.start()
-    deadline = time.time() + 900
+    deadline = time.time() + 1200
     status = None
     while time.time() < deadline:
         with session_scope() as s:
@@ -111,14 +116,15 @@ def test_full_pipeline_with_injected_defect_fix_loop():
         assert status == "completed", (p.error, [(t.agent, t.status, t.error) for t in tasks])
         assert p.fix_iteration == 1
         fix = [t for t in tasks if t.kind == "fix"]
-        assert {t.agent for t in fix} >= {"mechanics", "assembly", "qa"}
+        assert {t.agent for t in fix} >= {"gameplay", "assembly", "qa"}
         qa = [t for t in tasks if t.agent == "qa" and t.status == "succeeded"]
         assert qa[-1].output["verdict"] == "pass"
         names = {a.name for a in s.scalars(select(Artifact).where(Artifact.project_id == pid))}
-        for required in ("game-spec.json", "architecture.md", "levels.json", "asset-manifest.json", "hooks.ts",
-                         "source.zip", "build.zip", "test-report.json", "bug-report.json", "release-notes.md"):
-            assert required in names
-        assert any(n.startswith("assets/bubble_") for n in names)
+        for required in ("game-spec.json", "architecture.md", "game-design.json", "asset-manifest.json",
+                         "game-code.json", "game-src/src/game/index.ts", "source.zip", "build.zip",
+                         "test-report.json", "bug-report.json", "visual-review.json", "release-notes.md"):
+            assert required in names, required
+        assert {"assets/player.png", "assets/star.png", "assets/background.jpg"} <= names
         assert any(n.startswith("qa/") and n.endswith(".png") for n in names)
         rel = s.scalars(select(Release).where(Release.project_id == pid)).all()
         assert rel and rel[0].provider == "local_preview" and rel[0].status == "succeeded" and not rel[0].is_public

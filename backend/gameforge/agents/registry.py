@@ -6,16 +6,15 @@ from gameforge.agents.architect import ArchitectAgent
 from gameforge.agents.assembly import AssemblyAgent
 from gameforge.agents.assets import AssetGenAgent
 from gameforge.agents.base import BaseAgent
-from gameforge.agents.design import ArtDirectorAgent, DesignerAgent, LevelDesignerAgent
-from gameforge.agents.levels import LevelsAgent
-from gameforge.agents.mechanics import MechanicsAgent
+from gameforge.agents.design import ArtDirectorAgent, DesignerAgent
+from gameforge.agents.gameplay import GameplayAgent
 from gameforge.agents.qa import QAAgent
 from gameforge.agents.release import ReleaseAgent
 from gameforge.agents.spec import SpecAgent
 
 AGENT_CLASSES: list[type[BaseAgent]] = [
-    SpecAgent, ArchitectAgent, DesignerAgent, ArtDirectorAgent, LevelDesignerAgent, MechanicsAgent,
-    AssetGenAgent, LevelsAgent, AssemblyAgent, QAAgent, ReleaseAgent,
+    SpecAgent, ArchitectAgent, DesignerAgent, ArtDirectorAgent, AssetGenAgent, GameplayAgent, AssemblyAgent,
+    QAAgent, ReleaseAgent,
 ]
 
 

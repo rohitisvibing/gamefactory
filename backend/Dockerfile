@@ -11,10 +11,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/ ./
 RUN uv sync --frozen --no-dev
 
-# Runtime library, game templates and QA playtest suite used by the agents.
-COPY packages/runtime/src /app/packages/runtime/src
-COPY packages/runtime/tests /app/packages/runtime/tests
-COPY packages/templates /app/packages/templates
+# Thin game kit (+ contract and example), the generic game template and the QA playtest used by the agents.
+COPY packages/kit /app/packages/kit
+COPY packages/templates/game /app/packages/templates/game
 COPY qa /app/qa
 
 EXPOSE 8000

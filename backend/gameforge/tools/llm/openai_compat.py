@@ -34,11 +34,21 @@ class OpenAICompatProvider(LLMProvider):
         tin, tout = u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
         return text, LLMUsage(self.name, self.model, tin, tout, estimate_cost(self.model, tin, tout), 1)
 
-    def _complete_json(self, system, prompt, schema, max_tokens, effort):  # type: ignore[override]
+    def _complete_json(self, system, prompt, schema, max_tokens, effort, images=None):  # type: ignore[override]
+        import base64
+
+        from gameforge.tools.llm.base import CACHE_BREAK
+
+        prompt = prompt.replace(CACHE_BREAK, "\n")
+
+        user: Any = prompt
+        if images:
+            user = [*({"type": "image_url", "image_url": {"url": f"data:{mt};base64,{base64.b64encode(d).decode()}"}}
+                      for mt, d in images), {"type": "text", "text": prompt}]
         return self._post({
             "model": self.model,
             "max_completion_tokens": max_tokens,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "output", "strict": True, "schema": schema}},
         })
 

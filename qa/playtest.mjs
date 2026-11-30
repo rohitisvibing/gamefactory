@@ -1,8 +1,10 @@
 // GameForge QA playtest - runs inside the isolated sandbox container.
 // Usage: node playtest.mjs <distDir> <outDir>
-// Serves the production build, launches headless Chromium, and plays the game through real
-// pointer/keyboard input. The TestBridge (window.__GAMEFORGE__) is used to read state, locate
-// buttons and plan shots; explicit debug controls are recorded in the report.
+//
+// Genre-agnostic: the game declares its controls on window.__GAMEFORGE__ (keys + pointer style) and reports
+// observable state (status, score, level, lives, progress, player). The bot plays with exactly those real
+// keyboard / pointer inputs. The only shortcuts are explicit debug handlers (debugWin / debugLose) used to reach
+// end screens; every use is recorded in the report.
 import { chromium } from "playwright";
 import http from "node:http";
 import fs from "node:fs";
@@ -10,264 +12,401 @@ import path from "node:path";
 
 const [, , distDir = "dist", outDir = "qa-out"] = process.argv;
 const shotsDir = path.join(outDir, "screenshots");
-fs.mkdirSync(path.join(shotsDir, "levels"), { recursive: true });
+fs.mkdirSync(shotsDir, { recursive: true });
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png",
-  ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp" };
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml",
+  ".webp": "image/webp", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav" };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || "/").split("?")[0]);
-  let file = path.join(distDir, url === "/" ? "index.html" : url);
+  const file = path.join(distDir, url === "/" ? "index.html" : url);
   if (!path.resolve(file).startsWith(path.resolve(distDir))) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end("not found"); }
-    res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream" });
+    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream" });
     res.end(data);
   });
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const base = `http://127.0.0.1:${server.address().port}/index.html?renderer=canvas&mute&offline`;
+const URL_ = `http://127.0.0.1:${server.address().port}/index.html?renderer=canvas&mute`;
 
 const checks = [];
 const screenshots = [];
 const consoleErrors = [];
 const failedRequests = [];
-const metrics = {};
+const metrics = { debugUsed: [] };
 const t0 = Date.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function record(id, status, details, extra = {}) {
   checks.push({ id, status, details, ...extra });
   console.log(`[${status.toUpperCase()}] ${id}: ${details}`);
 }
 
-const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"] });
-const page = await browser.newPage({ viewport: { width: 720, height: 1080 } });
-page.on("console", (m) => {
-  if (m.type() === "error" && !/net::ERR_|fonts\.(googleapis|gstatic)/.test(m.text())) consoleErrors.push(m.text().slice(0, 500));
-});
-page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${String(e?.stack || e).slice(0, 800)}`));
-page.on("requestfailed", (r) => { if (r.url().startsWith("http://127.0.0.1")) failedRequests.push(r.url()); });
+const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader",
+  "--autoplay-policy=no-user-gesture-required"] });
 
-const st = () => page.evaluate(() => window.__GAMEFORGE__?.getState?.() ?? null);
+function wire(page, sink) {
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/net::ERR_|favicon|fonts\.(googleapis|gstatic)/.test(m.text())) sink.push(m.text().slice(0, 500));
+  });
+  page.on("pageerror", (e) => sink.push(`pageerror: ${String(e?.stack || e).slice(0, 900)}`));
+  page.on("requestfailed", (r) => { if (r.url().startsWith("http://127.0.0.1")) failedRequests.push(r.url()); });
+}
+
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+wire(page, consoleErrors);
+
+const st = (p = page) => p.evaluate(() => window.__GAMEFORGE__?.getState?.() ?? null).catch(() => null);
+const bridgeInfo = (p = page) => p.evaluate(() => {
+  const b = window.__GAMEFORGE__;
+  return b ? { ready: b.ready, controls: b.controls, w: b.gameWidth, h: b.gameHeight, title: b.title,
+    handlers: b.handlerNames?.() ?? [], buttons: Object.keys(b.buttons || {}) } : null;
+}).catch(() => null);
 const call = (name, ...args) => page.evaluate(([n, a]) => window.__GAMEFORGE__.call(n, ...a), [name, args]);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hasHandler = (name) => page.evaluate((n) => !!window.__GAMEFORGE__?.has?.(n), name).catch(() => false);
 
-async function waitFor(pred, timeout = 15000, interval = 100) {
+async function waitFor(pred, timeout = 8000, interval = 100, p = page) {
   const end = Date.now() + timeout;
   let s = null;
   while (Date.now() < end) {
-    s = await st().catch(() => null);
+    s = await st(p);
     if (s && pred(s)) return s;
     await sleep(interval);
   }
   return null;
 }
 
-async function shot(name) {
+async function shot(name, p = page) {
   const file = path.join(shotsDir, `${name}.png`);
-  await page.screenshot({ path: file });
-  screenshots.push(`screenshots/${name}.png`);
+  try {
+    await p.screenshot({ path: file, timeout: 15000 });
+    screenshots.push(`screenshots/${name}.png`);
+  } catch (e) {
+    console.log(`screenshot ${name} failed: ${e}`);
+  }
 }
 
-async function clickButton(id) {
-  const pt = await page.evaluate((i) => window.__GAMEFORGE__.buttonCenter(i), id);
+async function clickButton(id, p = page) {
+  const pt = await p.evaluate((i) => window.__GAMEFORGE__?.buttonCenter(i), id).catch(() => null);
   if (!pt) return false;
-  await page.mouse.move(pt.x, pt.y);
-  await page.mouse.down();
-  await page.mouse.up();
+  await p.mouse.move(pt.x, pt.y);
+  await p.mouse.down();
+  await sleep(40);
+  await p.mouse.up();
   return true;
 }
 
-async function fireAt(pt) {
-  const before = await st();
-  await page.mouse.move(pt.x, pt.y, { steps: 2 });
-  await page.mouse.down();
-  await page.mouse.up();
-  const fired = await waitFor((s) => s.shotsFired > before.shotsFired || s.status !== "playing", 3000, 30);
-  if (!fired) return { fired: false };
-  const settled = await waitFor((s) => !s.isBusy || s.status !== "playing", 8000, 40);
-  return { fired: true, state: settled };
+async function canvasBox(p = page) {
+  return p.evaluate(() => {
+    const c = document.querySelector("canvas");
+    if (!c) return null;
+    const r = c.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  }).catch(() => null);
 }
 
-async function playLevel(maxShots = 160) {
-  let s = await st();
-  const startLevel = s.levelIndex;
-  for (let i = 0; i < maxShots; i++) {
-    s = await st();
-    if (s.status !== "playing" || s.levelIndex !== startLevel) break;
-    if (s.isBusy) { await waitFor((x) => !x.isBusy || x.status !== "playing", 8000, 40); continue; }
-    const plan = await call("planShot");
-    await fireAt(plan.aim);
+/** Observable fingerprint of the game state (what input is expected to change). */
+function observable(s) {
+  if (!s) return "";
+  return JSON.stringify({ score: s.score, level: s.level, lives: s.lives, progress: s.progress, status: s.status,
+    player: s.player ? { x: Math.round(s.player.x), y: Math.round(s.player.y) } : null, custom: s.custom });
+}
+
+async function pointerAction(kind, box, rnd = Math.random) {
+  const at = (fx, fy) => ({ x: box.x + box.w * fx, y: box.y + box.h * fy });
+  const a = at(0.2 + rnd() * 0.6, 0.3 + rnd() * 0.5);
+  if (kind === "tap") {
+    await page.mouse.click(a.x, a.y);
+  } else if (kind === "hold") {
+    await page.mouse.move(a.x, a.y); await page.mouse.down(); await sleep(400 + rnd() * 500); await page.mouse.up();
+  } else if (kind === "drag") {
+    const b = at(0.1 + rnd() * 0.8, 0.3 + rnd() * 0.5);
+    await page.mouse.move(a.x, a.y); await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 12 }); await sleep(120); await page.mouse.up();
+  } else if (kind === "aim_release") {
+    const b = at(0.1 + rnd() * 0.8, 0.15 + rnd() * 0.5);
+    await page.mouse.move(a.x, a.y); await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 8 }); await sleep(150); await page.mouse.up();
   }
-  return waitFor((x) => x.status !== "playing" || x.levelIndex !== startLevel, 4000);
 }
 
-let fatal = null;
+async function holdKey(key, ms) {
+  await page.keyboard.down(key);
+  await sleep(ms);
+  await page.keyboard.up(key);
+}
+
+/** Get from any screen back into active play (via real button clicks / Enter). */
+async function ensurePlaying(timeout = 8000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const s = await st();
+    if (!s) { await sleep(200); continue; }
+    if (s.status === "playing") return s;
+    if (s.status === "paused") { await page.keyboard.press("KeyP"); await sleep(300); continue; }
+    const order = s.status === "menu" ? ["start"] : s.status === "level_complete" ? ["next", "continue"]
+      : ["restart", "start", "menu", "next"];
+    let clicked = false;
+    for (const id of order) if (await clickButton(id)) { clicked = true; break; }
+    if (!clicked) await page.keyboard.press("Enter");
+    await sleep(600);
+  }
+  return null;
+}
+
+let info = null;
 try {
-  // ---------------------------------------------------------------- boot
-  await page.goto(base, { waitUntil: "load", timeout: 30000 });
-  const booted = await waitFor((s) => s.status === "menu", 20000);
-  if (!booted) throw new Error(`game did not reach the menu (state: ${JSON.stringify(await st())})`);
-  record("boot", "pass", `reached menu in ${Date.now() - t0}ms`);
-  await sleep(400);
+  // ------------------------------------------------------------------ boot
+  await page.goto(URL_, { waitUntil: "load", timeout: 30000 });
+  const booted = await page.waitForFunction(() => window.__GAMEFORGE__?.ready === true, null, { timeout: 20000 })
+    .then(() => true).catch(() => false);
+  info = await bridgeInfo();
+  if (info && info.w && info.h) {
+    const scale = Math.min(1, 1000 / Math.max(info.w, info.h));
+    await page.setViewportSize({ width: Math.round(info.w * scale), height: Math.round(info.h * scale) });
+  }
+  const menuState = await waitFor((s) => s.status !== "booting", 15000);
+  record("boot", booted && menuState ? "pass" : "fail",
+    booted ? (menuState ? `booted to '${menuState.status}' in ${Date.now() - t0} ms` : "game stayed in 'booting'")
+      : "window.__GAMEFORGE__ never became ready (game did not boot)");
+  metrics.controls = info?.controls ?? null;
+  metrics.resolution = info ? `${info.w}x${info.h}` : null;
+  if (!booted) throw new Error("boot failed");
+
+  // ------------------------------------------------------------------ assets
+  const assetState = await waitFor((s) => (s.assets.loaded.length + s.assets.missing.length) > 0, 8000);
+  const miss = assetState?.assets.missing ?? [];
+  record("assets_loaded", !assetState ? "warn" : miss.length ? "fail" : "pass",
+    !assetState ? "game never called preloadAssets() / reported assets"
+      : miss.length ? `missing assets: ${miss.join(", ")}` : `${assetState.assets.loaded.length} assets loaded`,
+    { missing: miss });
+
+  // ------------------------------------------------------------------ menu + start
+  const menu = await waitFor((s) => s.status === "menu", 6000);
+  info = await bridgeInfo();
+  await sleep(500);
   await shot("01-menu");
+  const hasStart = (info?.buttons || []).includes("start");
+  record("menu", menu && hasStart ? "pass" : "fail",
+    menu ? (hasStart ? "main menu shown with a 'start' button" : "menu shown but no button with id 'start' registered")
+      : `expected status 'menu' after boot, got '${(await st())?.status}'`);
+  if (hasStart) await clickButton("start"); else await page.keyboard.press("Enter");
+  const playing = await waitFor((s) => s.status === "playing", 6000);
+  record("start_game", playing ? "pass" : "fail",
+    playing ? `start ${hasStart ? "button" : "via Enter"} -> playing (level ${playing.level}/${playing.levelCount})`
+      : `status stayed '${(await st())?.status}' after pressing start`);
+  if (!playing && !(await ensurePlaying())) throw new Error("could not enter gameplay");
+  await sleep(800);
+  await shot("02-play-start");
 
-  const assets = booted.assets;
-  if (assets.missing.length || failedRequests.length)
-    record("assets_loaded", "fail", `missing assets: ${[...assets.missing, ...failedRequests].join(", ")}`, { missing: assets.missing });
-  else record("assets_loaded", "pass", `${assets.loaded.length} assets loaded`);
-
-  // ---------------------------------------------------------------- menu -> play (real click)
-  const clicked = await clickButton("play");
-  const playing = clicked && (await waitFor((s) => s.status === "playing" && s.levelIndex === 0, 8000));
-  record("menu_start", playing ? "pass" : "fail", playing ? "PLAY button starts level 1" : "clicking PLAY did not start the game");
-  if (!playing) throw new Error("cannot start game from menu");
-  await sleep(1700); // level banner
-  await shot("02-level1-start");
-
-  // ---------------------------------------------------------------- input fires
-  const s0 = await st();
-  const aim = await call("aimPoint", -100);
-  const r1 = await fireAt(aim);
-  const s1 = await st();
-  record("input_fires", r1.fired && s1.shotsFired === s0.shotsFired + 1 ? "pass" : "fail",
-    r1.fired ? `pointer release fired a bubble (shots ${s0.shotsFired}→${s1.shotsFired})` : "pointer input did not fire");
-
-  // ---------------------------------------------------------------- play level 1 with the bot
-  await call("setTimeScale", 2.5);
-  const lvlStart = Date.now();
-  let midShot = false;
-  let scoreAfterFirstPop = null;
-  for (let i = 0; i < 160; i++) {
-    const s = await st();
-    if (s.status !== "playing" || s.levelIndex !== 0) break;
-    const plan = await call("planShot");
-    const before = s.popsTotal;
-    await fireAt(plan.aim);
-    const after = await st();
-    if (scoreAfterFirstPop === null && after.popsTotal > before) scoreAfterFirstPop = { pops: after.popsTotal, score: after.score };
-    if (!midShot && i >= 3) { await shot("03-level1-midplay"); midShot = true; }
+  // ------------------------------------------------------------------ controls respond
+  const controls = info?.controls || { keys: [], pointer: "none" };
+  const keys = (controls.keys || []).slice(0, 8);
+  const results = [];
+  for (const key of keys) {
+    if (!(await ensurePlaying(4000))) break;
+    const before = observable(await st());
+    await holdKey(key, 450);
+    await sleep(150);
+    const after = observable(await st());
+    results.push({ input: key, changed: before !== after });
   }
-  const sp = await st();
-  record("cluster_pop", sp.popsTotal > 0 ? "pass" : "fail", `${sp.popsTotal} bubbles popped, ${sp.dropsTotal} dropped`);
-  record("score_increases", scoreAfterFirstPop && scoreAfterFirstPop.score > 0 ? "pass" : "fail",
-    scoreAfterFirstPop ? `score ${scoreAfterFirstPop.score} after first pop` : "score never increased");
-  const done = await waitFor((s) => s.status === "level_complete" || (s.status === "playing" && s.levelIndex === 1), 6000);
-  metrics.level1_seconds = (Date.now() - lvlStart) / 1000;
-  if (done) {
-    record("level_complete", "pass", `level 1 cleared by playing in ${metrics.level1_seconds.toFixed(1)}s (${sp.shotsFired} shots)`, { level_index: 0 });
-    await shot("04-level-complete");
-  } else {
-    record("level_complete", "fail", `bot could not clear level 1 (state ${JSON.stringify({ status: sp.status, remaining: sp.bubblesRemaining, lives: sp.lives })})`, { level_index: 0 });
-  }
-
-  // ---------------------------------------------------------------- level transition
-  const next = await waitFor((s) => s.status === "playing" && s.levelIndex === 1, 8000);
-  record("level_transition", next ? "pass" : "fail", next ? "advanced to level 2 automatically" : "did not advance to level 2", { level_index: 1 });
-  if (next) { await sleep(1700); await shot("05-level2"); }
-
-  // ---------------------------------------------------------------- pause / resume (keyboard)
-  await waitFor((s) => !s.isBusy, 4000);
-  await page.keyboard.press("p");
-  const paused = await waitFor((s) => s.isPaused, 2000);
-  if (paused) await shot("06-paused");
-  await page.keyboard.press("p");
-  const resumed = await waitFor((s) => !s.isPaused, 2000);
-  record("pause_resume", paused && resumed ? "pass" : "fail", paused && resumed ? "P pauses and resumes" : "pause toggle failed");
-
-  // ---------------------------------------------------------------- bot-clear a sample of further levels
-  const levelCount = (await st()).levelCount;
-  metrics.level_count = levelCount;
-  const sample = [1, 2].filter((i) => i < levelCount);
-  const botResults = [];
-  for (const li of sample) {
-    await call("startLevel", li);
-    await waitFor((s) => s.status === "playing" && s.levelIndex === li && !s.isBusy, 6000);
-    await call("setLives", 99);
-    await call("setTimeScale", 3);
-    const res = await playLevel(220);
-    const ok = !!res && (res.status === "level_complete" || res.levelIndex === li + 1 || res.status === "victory");
-    botResults.push({ level_index: li, cleared: ok, shots: (await st()).shotsFired });
-  }
-  const uncleared = botResults.filter((b) => !b.cleared);
-  record("bot_levels", uncleared.length ? "warn" : "pass",
-    uncleared.length ? `bot could not clear level(s) ${uncleared.map((b) => b.level_index + 1).join(", ")}` :
-      `bot cleared sample levels ${sample.map((i) => i + 1).join(", ")}`, { results: botResults });
-
-  // ---------------------------------------------------------------- every level loads and renders
-  const levelProblems = [];
-  for (let li = 0; li < levelCount; li++) {
-    await call("startLevel", li);
-    const ok = await waitFor((s) => s.status === "playing" && s.levelIndex === li, 6000);
-    await sleep(500);
-    const info = ok ? await call("levelInfo") : null;
-    if (!info) levelProblems.push({ level_index: li, problem: "did not load" });
-    else {
-      if (info.floating > 0) levelProblems.push({ level_index: li, problem: `${info.floating} floating bubble(s) in layout` });
-      if (info.renderedSprites !== info.occupied) levelProblems.push({ level_index: li, problem: `rendered ${info.renderedSprites} sprites for ${info.occupied} cells` });
-      if (info.expectedBubbles === 0) levelProblems.push({ level_index: li, problem: "no bubbles" });
+  if (controls.pointer && controls.pointer !== "none") {
+    for (let i = 0; i < 3; i++) {
+      if (!(await ensurePlaying(4000))) break;
+      const box = await canvasBox();
+      const before = observable(await st());
+      if (box) await pointerAction(controls.pointer, box);
+      await sleep(300);
+      const after = observable(await st());
+      results.push({ input: `pointer:${controls.pointer}#${i + 1}`, changed: before !== after });
     }
-    if (li < 30) await shot(`levels/level-${String(li + 1).padStart(2, "0")}`);
   }
-  record("all_levels_load", levelProblems.length ? "fail" : "pass",
-    levelProblems.length ? levelProblems.map((p) => `L${p.level_index + 1}: ${p.problem}`).join("; ") : `all ${levelCount} levels load and render`,
-    { problems: levelProblems });
+  const responsive = results.filter((r) => r.changed).map((r) => r.input);
+  record("controls_respond", !results.length ? "fail" : responsive.length ? "pass" : "fail",
+    !results.length ? "game declared no controls (controls.keys empty and pointer 'none')"
+      : responsive.length ? `state changed for ${responsive.length}/${results.length} inputs: ${responsive.join(", ")}`
+        : `no declared input changed the reported state (score/progress/player/custom). Inputs tried: ${results.map((r) => r.input).join(", ")}`,
+    { results });
 
-  // ---------------------------------------------------------------- game over by playing badly
-  await call("startLevel", 0);
-  await waitFor((s) => s.status === "playing" && s.levelIndex === 0 && !s.isBusy, 6000);
-  await call("setLives", 1);
-  await call("setTimeScale", 4);
-  let over = null;
-  for (let i = 0; i < 200 && !over; i++) {
+  // ------------------------------------------------------------------ gameplay soak
+  await ensurePlaying(4000);
+  const startState = await st();
+  const soakMs = Number(process.env.QA_SOAK_MS || 30000);
+  const soakEnd = Date.now() + soakMs;
+  const fpsSamples = [];
+  let changes = 0;
+  let restarts = 0;
+  let maxScore = startState?.score ?? 0;
+  let progressSeen = new Set([startState?.progress]);
+  let lastObs = observable(startState);
+  const statuses = new Set();
+  let nextShot = 0;
+  const shotNames = ["03-gameplay-a", "04-gameplay-b", "05-gameplay-c"];
+  const framesStart = startState?.frames ?? 0;
+  while (Date.now() < soakEnd) {
     const s = await st();
-    if (s.status === "game_over") { over = s; break; }
-    if (s.status !== "playing") { await sleep(150); continue; }
-    const aimL = await call("aimPoint", i % 2 ? -150 : -30);
-    await fireAt(aimL);
-    over = (await st()).status === "game_over" ? await st() : null;
+    if (!s) break;
+    statuses.add(s.status);
+    if (s.fps) fpsSamples.push(s.fps);
+    maxScore = Math.max(maxScore, s.score);
+    progressSeen.add(s.progress);
+    const o = observable(s);
+    if (o !== lastObs) { changes++; lastObs = o; }
+    const elapsed = soakMs - (soakEnd - Date.now());
+    if (nextShot < shotNames.length && elapsed > (nextShot + 1) * (soakMs / (shotNames.length + 1)) && s.status === "playing") {
+      await shot(shotNames[nextShot++]);
+    }
+    if (s.status !== "playing") {
+      if (["game_over", "victory", "level_complete", "menu"].includes(s.status)) restarts++;
+      await ensurePlaying(5000);
+      continue;
+    }
+    const box = await canvasBox();
+    const usePointer = controls.pointer !== "none" && box && (keys.length === 0 || Math.random() < 0.35);
+    if (usePointer) await pointerAction(controls.pointer, box);
+    else if (keys.length) {
+      // weighted towards holding movement keys; occasionally two keys at once
+      const k = keys[Math.floor(Math.random() * keys.length)];
+      if (Math.random() < 0.25 && keys.length > 1) {
+        const k2 = keys[Math.floor(Math.random() * keys.length)];
+        await page.keyboard.down(k); await holdKey(k2, 150 + Math.random() * 300); await page.keyboard.up(k);
+      } else await holdKey(k, 120 + Math.random() * 600);
+    } else await sleep(300);
   }
-  over = over || (await waitFor((s) => s.status === "game_over", 5000));
-  record("game_over", over ? "pass" : "fail", over ? "losing the last life shows the game-over screen" : "could not reach game over");
-  if (over) { await sleep(700); await shot("07-game-over"); }
+  const endState = await st();
+  const framesAdvanced = (endState?.frames ?? 0) - framesStart;
+  metrics.soak = { seconds: soakMs / 1000, stateChanges: changes, restarts, maxScore, distinctProgress: progressSeen.size,
+    statuses: [...statuses], framesAdvanced };
+  metrics.avg_fps = fpsSamples.length ? Math.round(fpsSamples.reduce((a, b) => a + b, 0) / fpsSamples.length) : 0;
+  const soakErrors = consoleErrors.length + (endState?.errors?.length ?? 0);
+  record("gameplay_soak", framesAdvanced > 30 && changes > 0 ? "pass" : "fail",
+    `${soakMs / 1000}s of play with declared controls: ${changes} state changes, ${restarts} run end(s), ` +
+    `frames advanced ${framesAdvanced}, errors so far ${soakErrors}`);
+  record("score_or_progress", maxScore > (startState?.score ?? 0) || progressSeen.size > 1 ? "pass" : "fail",
+    `max score ${maxScore} (start ${startState?.score ?? 0}), ${progressSeen.size} distinct progress values during play`);
 
-  // ---------------------------------------------------------------- victory screen (debug clear of final level)
-  await call("setTimeScale", 2);
-  await call("startLevel", levelCount - 1);
-  await waitFor((s) => s.status === "playing" && s.levelIndex === levelCount - 1 && !s.isBusy, 6000);
-  await sleep(300);
-  await call("debugClearBoard");
-  const win = await waitFor((s) => s.status === "victory", 10000);
-  record("victory", win ? "pass" : "fail", win ? "clearing the final level shows the victory screen (board cleared via debug control)" :
-    "victory screen not shown after final level", { debug_control: "debugClearBoard" });
-  if (win) { await sleep(800); await shot("08-victory"); }
+  // ------------------------------------------------------------------ pause / resume
+  await ensurePlaying(5000);
+  let paused = null;
+  for (const k of ["KeyP", "Escape"]) {
+    await page.keyboard.press(k);
+    paused = await waitFor((s) => s.status === "paused", 1500);
+    if (paused) {
+      await shot("06-paused");
+      await page.keyboard.press(k);
+      const resumed = await waitFor((s) => s.status === "playing", 1500)
+        || (await clickButton("resume") && await waitFor((s) => s.status === "playing", 1500));
+      record("pause_resume", resumed ? "pass" : "fail", resumed ? `${k} pauses and resumes` : `${k} paused but did not resume`);
+      break;
+    }
+  }
+  if (!paused) record("pause_resume", "fail", "neither P nor Escape set status 'paused'");
 
-  // ---------------------------------------------------------------- performance
-  const fps = (await st()).fps;
-  metrics.fps = fps;
-  record("performance", fps >= 24 ? "pass" : "warn", `~${fps} fps in headless Chromium (software rendering)`);
+  // ------------------------------------------------------------------ level complete / victory / game over
+  const handlers = (await bridgeInfo())?.handlers ?? [];
+  const canWin = handlers.includes("debugWin");
+  const canLose = handlers.includes("debugLose");
+  if (!canWin || !canLose) {
+    record("debug_controls", "fail", `required QA debug handlers missing: ${["debugWin", "debugLose"].filter((h) => !handlers.includes(h)).join(", ")}`);
+  } else record("debug_controls", "pass", "debugWin and debugLose registered");
 
-  // ---------------------------------------------------------------- mobile viewport smoke test
-  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await mobile.goto(base, { waitUntil: "load" });
-  await mobile.waitForFunction(() => window.__GAMEFORGE__?.state?.status === "menu", null, { timeout: 15000 }).catch(() => {});
-  await mobile.waitForTimeout(400);
-  await mobile.screenshot({ path: path.join(shotsDir, "09-mobile-menu.png") });
-  screenshots.push("screenshots/09-mobile-menu.png");
-  await mobile.close();
-} catch (err) {
-  fatal = String(err?.stack || err);
-  record("playtest_fatal", "fail", fatal.slice(0, 1000));
-  try { await shot("99-failure"); } catch {}
+  if (canWin) {
+    await ensurePlaying(5000);
+    const before = await st();
+    await call("debugWin").catch((e) => consoleErrors.push(`debugWin threw: ${e}`));
+    metrics.debugUsed.push("debugWin");
+    const after = await waitFor((s) => s.status === "level_complete" || s.status === "victory", 5000);
+    await sleep(400);
+    if (after) await shot(after.status === "victory" ? "08-victory" : "07-level-complete");
+    let advanced = after?.status === "victory" && (before?.levelCount ?? 1) <= 1;
+    if (after?.status === "level_complete") {
+      const ok = await ensurePlaying(6000);
+      advanced = !!ok && ok.level > (before?.level ?? 1);
+    }
+    record("level_complete", after ? (advanced ? "pass" : "fail") : "fail",
+      !after ? `debugWin did not reach level_complete/victory (status '${(await st())?.status}')`
+        : advanced ? `level ${before?.level} complete -> ${after.status === "victory" ? "victory" : `level ${(await st())?.level}`}`
+          : "level complete screen shown but the next level did not start");
+
+    // Victory: keep winning until the final level is done.
+    let s = await st();
+    let guard = (s?.levelCount ?? 1) + 3;
+    while (s && s.status !== "victory" && guard-- > 0) {
+      await ensurePlaying(5000);
+      await call("debugWin").catch(() => {});
+      metrics.debugUsed.push("debugWin");
+      s = await waitFor((x) => x.status === "level_complete" || x.status === "victory", 4000);
+    }
+    if (s?.status === "victory") {
+      await sleep(400);
+      if (!screenshots.includes("screenshots/08-victory.png")) await shot("08-victory");
+      const hasRestart = (await bridgeInfo())?.buttons.includes("restart");
+      if (hasRestart) await clickButton("restart"); else await page.keyboard.press("Enter");
+      const back = await waitFor((x) => x.status === "playing" || x.status === "menu", 5000);
+      record("victory", back ? "pass" : "fail", back ? `final level (${s.levelCount}) -> victory screen -> ${back.status}`
+        : "victory screen reached but restart did not work");
+    } else record("victory", "fail", `could not reach the victory screen after ${s?.levelCount ?? "?"} level wins`);
+  }
+
+  if (canLose) {
+    await ensurePlaying(6000);
+    await call("debugLose").catch((e) => consoleErrors.push(`debugLose threw: ${e}`));
+    metrics.debugUsed.push("debugLose");
+    const over = await waitFor((s) => s.status === "game_over", 5000);
+    await sleep(400);
+    if (over) await shot("09-game-over");
+    let restarted = null;
+    if (over) {
+      const ids = (await bridgeInfo())?.buttons ?? [];
+      if (ids.includes("restart")) await clickButton("restart"); else await page.keyboard.press("Enter");
+      restarted = await waitFor((s) => s.status === "playing" || s.status === "menu", 5000);
+    }
+    record("game_over", over && restarted ? "pass" : "fail",
+      !over ? `debugLose did not reach game_over (status '${(await st())?.status}')`
+        : restarted ? `game over screen -> restart -> ${restarted.status}` : "game over shown but restart did not work");
+  }
+
+  // ------------------------------------------------------------------ mobile layout
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    deviceScaleFactor: 1 });
+  const m = await ctx.newPage();
+  const mobileErrors = [];
+  wire(m, mobileErrors);
+  await m.goto(URL_, { waitUntil: "load", timeout: 30000 });
+  const mReady = await m.waitForFunction(() => window.__GAMEFORGE__?.ready === true, null, { timeout: 20000 })
+    .then(() => true).catch(() => false);
+  await sleep(1200);
+  const mb = await canvasBox(m);
+  await shot("10-mobile", m);
+  const fits = mb && mb.x >= -1 && mb.y >= -1 && mb.x + mb.w <= 391 && mb.y + mb.h <= 845 && (mb.w >= 300 || mb.h >= 600);
+  const touchOk = controls.pointer && controls.pointer !== "none";
+  record("mobile_layout", mReady && fits ? (touchOk ? "pass" : "warn") : "fail",
+    !mReady ? "game did not boot on a mobile viewport"
+      : !fits ? `canvas does not fit a 390x844 screen: ${JSON.stringify(mb)}`
+        : touchOk ? `canvas fits mobile (${Math.round(mb.w)}x${Math.round(mb.h)}), pointer controls '${controls.pointer}'`
+          : "canvas fits mobile, but the game declares no pointer/touch controls");
+  consoleErrors.push(...mobileErrors.map((e) => `[mobile] ${e}`));
+  await ctx.close();
+} catch (e) {
+  record("playtest_fatal", "fail", `playtest aborted: ${String(e?.stack || e).slice(0, 1200)}`);
 }
 
-const hookErrors = (await st().catch(() => null))?.hookErrors ?? [];
-record("no_console_errors", consoleErrors.length ? "fail" : "pass",
-  consoleErrors.length ? `${consoleErrors.length} console error(s): ${consoleErrors.slice(0, 3).join(" | ")}` : "no console errors",
-  { errors: consoleErrors.slice(0, 50), hook_errors: hookErrors });
-
+// ------------------------------------------------------------------ errors + performance
+const bridgeErrors = (await st())?.errors ?? [];
+const allErrors = [...consoleErrors, ...bridgeErrors.map((e) => `[bridge] ${e}`)];
+record("no_console_errors", allErrors.length ? "fail" : "pass",
+  allErrors.length ? `${allErrors.length} error(s): ${allErrors.slice(0, 3).join(" | ")}` : "no uncaught errors",
+  { errors: allErrors.slice(0, 20) });
+if (failedRequests.length) record("network", "fail", `failed requests: ${failedRequests.slice(0, 5).join(", ")}`);
+if (metrics.avg_fps !== undefined) {
+  record("performance", metrics.avg_fps >= 30 ? "pass" : "warn", `average ${metrics.avg_fps} fps (software renderer)`);
+}
+metrics.duration_ms = Date.now() - t0;
+fs.writeFileSync(path.join(outDir, "playtest.json"), JSON.stringify({ checks, screenshots, metrics, consoleErrors: allErrors,
+  controls: info?.controls ?? null, title: info?.title ?? null }, null, 2));
 await browser.close();
 server.close();
-metrics.duration_s = (Date.now() - t0) / 1000;
-fs.writeFileSync(path.join(outDir, "playtest.json"), JSON.stringify({ checks, screenshots, consoleErrors, metrics, fatal }, null, 2));
-console.log(`playtest finished in ${metrics.duration_s}s`);
+console.log(`playtest finished in ${metrics.duration_ms} ms: ${checks.filter((c) => c.status === "pass").length}/${checks.length} passed`);

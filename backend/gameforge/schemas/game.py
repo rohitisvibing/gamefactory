@@ -2,6 +2,10 @@
 
 These models are both (a) the JSON Schema handed to LLM providers for structured output and
 (b) the validator applied to every artifact before it is published.
+
+GameForge builds arbitrary 2D games: nothing here is tied to a particular genre. The game designer
+produces a full design (entities, controls, rules, levels, asset list) and the gameplay engineer writes
+the game's own TypeScript on top of Phaser 3 and a thin kit.
 """
 
 from __future__ import annotations
@@ -10,38 +14,40 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Genre = Literal["bubble_pop", "brick_breaker", "match_three", "endless_runner", "platformer"]
 Difficulty = Literal["easy", "normal", "hard"]
 AgentId = Literal[
-    "spec", "architect", "designer", "art_director", "level_designer",
-    "mechanics", "asset_gen", "levels", "assembly", "qa", "release",
+    "spec", "architect", "designer", "art_director", "asset_gen", "gameplay", "assembly", "qa", "release",
 ]
-PowerUpId = Literal["bomb", "rainbow", "lightning", "fireball"]
 
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-# ---------------------------------------------------------------- Specification agent
+# ---------------------------------------------------------------- Product / Spec agent
 class GameSpec(Strict):
     title: str
-    genre: Genre
+    genre: str = Field(description="The game's actual genre in plain words, e.g. 'side-scrolling platformer', "
+                                   "'top-down twin-stick shooter', 'falling-block puzzle', 'turn-based tactics'")
+    genre_tags: list[str] = Field(description="Short tags, e.g. ['platformer', 'action', 'pixel-art']")
     pitch: str = Field(description="One-paragraph elevator pitch")
-    theme: str = Field(description="Setting/theme, e.g. 'underwater coral reef'")
-    theme_keywords: list[str]
+    theme: str = Field(description="Setting/theme, e.g. 'haunted lighthouse at night'")
     tone: str
+    perspective: str = Field(description="Camera/view, e.g. 'side view', 'top-down', 'isometric', 'board view'")
     core_loop: str
     player_objective: str
-    mechanics: list[str]
-    power_ups: list[PowerUpId]
-    level_count: int = Field(ge=1, le=60)
+    mechanics: list[str] = Field(description="Every mechanic the request asks for, plus ones the genre needs")
+    controls: list[str] = Field(description="Player controls, desktop and touch")
+    win_condition: str
+    lose_condition: str
+    scoring: str
+    level_count: int = Field(ge=1, le=30, description="Levels / stages / waves")
     difficulty: Difficulty
     difficulty_progression: str
-    controls: list[str]
     platform: Literal["web_desktop", "web_mobile", "web_responsive"]
     visual_style: str
     audio_direction: str
+    must_have: list[str] = Field(description="Concrete, checkable requirements taken from the user's request")
     assumptions: list[str] = Field(description="Reasonable assumptions made for unspecified requirements")
 
 
@@ -58,16 +64,16 @@ class FeatureList(Strict):
 
 
 QACheck = Literal[
-    "typecheck", "unit_tests", "level_validation", "boot", "assets_loaded", "menu_start",
-    "input_fires", "score_increases", "cluster_pop", "level_complete", "level_transition",
-    "pause_resume", "game_over", "victory", "no_console_errors", "all_levels_load", "performance",
+    "typecheck", "unit_tests", "boot", "assets_loaded", "menu", "start_game", "controls_respond",
+    "gameplay_soak", "score_or_progress", "pause_resume", "level_complete", "victory", "game_over",
+    "debug_controls", "mobile_layout", "no_console_errors", "performance", "design_conformance",
 ]
 
 
 class AcceptanceCriterion(Strict):
     id: str
     description: str
-    verification: Literal["automated_playtest", "unit_test", "static_analysis", "manual"]
+    verification: Literal["automated_playtest", "unit_test", "static_analysis", "visual_review", "manual"]
     check: QACheck
 
 
@@ -77,7 +83,7 @@ class AcceptanceCriteria(Strict):
 
 # ---------------------------------------------------------------- Architect agent
 class PlanTask(Strict):
-    key: str = Field(description="Unique task key within the plan, e.g. 'mechanics'")
+    key: str
     agent: AgentId
     name: str
     stage: Literal["intake", "planning", "design", "assets", "development", "assembly", "qa", "release"]
@@ -85,83 +91,89 @@ class PlanTask(Strict):
 
 
 class ModuleSpec(Strict):
-    name: str
+    name: str = Field(description="Source module, e.g. 'src/game/scenes/PlayScene.ts'")
     responsibility: str
-    owner_agent: AgentId
-    reuses: list[str] = Field(description="Runtime components reused from @gameforge/runtime")
     depends_on: list[str]
 
 
+class ArchitectOutput(Strict):
+    architecture_markdown: str = Field(description="Concise technical architecture for this specific game")
+    modules: list[ModuleSpec] = Field(description="Planned source modules under src/game/")
+    risks: list[str]
+
+
 class ProductionPlan(Strict):
-    template: Literal["bubble_pop", "brick_breaker", "match_three"]
-    template_reason: str
-    reusable_components: list[str]
+    engine: str
     modules: list[ModuleSpec]
     tasks: list[PlanTask]
     risks: list[str]
 
 
-class ArchitectOutput(Strict):
-    architecture_markdown: str
-    plan: ProductionPlan
+# ---------------------------------------------------------------- Game Designer agent
+class ControlDesign(Strict):
+    keys: list[str] = Field(description="Playwright key names used in play, e.g. ArrowLeft, ArrowRight, ArrowUp, "
+                                        "Space, KeyW, KeyA, KeyS, KeyD, KeyZ, KeyX, Enter, ShiftLeft")
+    pointer: Literal["none", "tap", "drag", "aim_release", "hold"]
+    instructions: list[str]
 
 
-# ---------------------------------------------------------------- Game designer
-class ScoringRules(Strict):
-    pop_points: int = Field(ge=1, le=1000)
-    drop_points: int = Field(ge=0, le=2000)
-    combo_step: float = Field(ge=0, le=2, description="Extra multiplier per consecutive successful shot")
-    level_clear_bonus: int = Field(ge=0, le=100000)
-    remaining_shot_bonus: int = Field(ge=0, le=1000)
-
-
-class PowerUpDesign(Strict):
-    id: PowerUpId
+class EntityDesign(Strict):
     name: str
-    description: str
-    spawn_chance: float = Field(ge=0, le=0.5)
-    unlock_level: int = Field(ge=1)
+    role: str = Field(description="player / enemy / projectile / pickup / obstacle / terrain / goal / piece / ui ...")
+    behaviour: str = Field(description="Exactly how it moves/acts and interacts")
+    asset_key: str = Field(description="Key of the asset used to draw it ('' if drawn with shapes/particles)")
 
 
-class DifficultyCurve(Strict):
-    start_rows: int = Field(ge=2, le=12)
-    end_rows: int = Field(ge=2, le=12)
-    start_colors: int = Field(ge=2, le=6)
-    end_colors: int = Field(ge=2, le=6)
-    start_descent_interval: int = Field(ge=3, le=30, description="Shots between ceiling descents at level 1")
-    end_descent_interval: int = Field(ge=3, le=30)
-    stone_ratio_end: float = Field(ge=0, le=0.25, description="Fraction of indestructible stones at final level")
+class LevelPlan(Strict):
+    index: int
+    name: str
+    description: str = Field(description="Layout, objective and what is new in this level")
+    parameters: str = Field(description="Concrete tuning values (speeds, counts, timers, layout notes)")
+
+
+class AssetSpec(Strict):
+    key: str = Field(description="lowercase_snake_case texture key used in code")
+    kind: Literal["sprite", "background", "tile", "ui", "icon", "effect"]
+    width: int = Field(ge=8, le=2048, description="Native pixel width of the image file")
+    height: int = Field(ge=8, le=2048)
+    transparent: bool = Field(description="True for sprites/icons drawn over the scene; False for backgrounds")
+    shape: Literal["any", "circle", "square", "wide", "tall"]
+    description: str = Field(description="What it depicts and how it is used in the game")
 
 
 class GameDesign(Strict):
-    design_markdown: str
+    design_markdown: str = Field(description="Complete, readable game design document")
+    width: int = Field(ge=320, le=1920, description="Logical game width in pixels")
+    height: int = Field(ge=320, le=1920, description="Logical game height in pixels")
+    physics: Literal["arcade", "matter", "none"]
+    gravity_y: int = Field(ge=0, le=3000, description="Arcade/matter gravity (0 for top-down/puzzle games)")
+    controls: ControlDesign
+    entities: list[EntityDesign]
     rules: list[str]
-    lives: int = Field(ge=1, le=9)
-    scoring: ScoringRules
-    power_ups: list[PowerUpDesign]
-    difficulty_curve: DifficultyCurve
-    level_names_theme: str = Field(description="Naming motif for levels")
+    win_condition: str
+    lose_condition: str
+    scoring: list[str]
+    lives: int = Field(ge=0, le=9, description="0 if the game has no lives")
+    levels: list[LevelPlan]
+    screens: list[str] = Field(description="Menu, HUD, pause, level complete, game over, victory, ...")
+    feel: list[str] = Field(description="Juice: feedback, tweens, particles, screen shake, sounds")
+    assets: list[AssetSpec]
+    implementation_notes: str = Field(description="How to implement the tricky parts in Phaser 3")
 
 
-# ---------------------------------------------------------------- Art director
+# ---------------------------------------------------------------- Art Director agent
 class Palette(Strict):
-    background_top: str
-    background_bottom: str
+    background: str
+    primary: str
+    secondary: str
+    accent: str
     ui_panel: str
     ui_text: str
-    accent: str
-    bubble_colors: list[str] = Field(min_length=6, max_length=6, description="6 hex colors, distinct hues")
-    bubble_color_names: list[str] = Field(min_length=6, max_length=6)
 
 
-class AssetPrompt(Strict):
-    id: str
-    kind: Literal["bubble", "background", "shooter", "powerup", "stone", "particle", "logo"]
-    prompt: str
-    width: int
-    height: int
-    transparent: bool
-    color_index: int = Field(default=-1, description="Bubble color index, or -1")
+class AssetPromptText(Strict):
+    key: str
+    prompt: str = Field(description="Image-generation prompt for exactly this asset")
 
 
 class ArtDirection(Strict):
@@ -169,76 +181,80 @@ class ArtDirection(Strict):
     mood: str
     environment: str
     palette: Palette
-    font_family: Literal["Fredoka", "Baloo 2", "Nunito", "Press Start 2P", "Orbitron", "Quicksand"]
-    animation_notes: list[str]
-    motifs: list[str] = Field(description="Background motifs, e.g. ['coral', 'kelp', 'light rays']")
+    motifs: list[str]
+    prompts: list[AssetPromptText]
+
+
+class AssetPrompt(Strict):
+    id: str
+    kind: Literal["sprite", "background", "tile", "ui", "icon", "effect"]
+    prompt: str
+    width: int
+    height: int
+    transparent: bool
+    shape: Literal["any", "circle", "square", "wide", "tall"] = "any"
+    description: str = ""
 
 
 class AssetPrompts(Strict):
     assets: list[AssetPrompt]
 
 
-# ---------------------------------------------------------------- Level designer / levels
-class LevelOutline(Strict):
-    index: int
-    name: str
-    pattern: Literal["rows", "pyramid", "checker", "diamond", "waves", "columns", "ring", "zigzag", "heart", "random"]
-    rows: int = Field(ge=2, le=12)
-    colors: int = Field(ge=2, le=6)
-    descent_interval: int = Field(ge=3, le=30)
-    stone_ratio: float = Field(ge=0, le=0.3)
-    shot_limit: int = Field(ge=0, le=200, description="0 = unlimited")
-    notes: str
+# ---------------------------------------------------------------- Gameplay engineer agent
+class SourceFile(Strict):
+    path: str = Field(description="Path under src/game/ (or tests/ for *.test.ts)")
+    content: str = Field(description="Complete file contents ('' deletes the file in an update)")
 
 
-class LevelDesign(Strict):
-    progression_summary: str
-    outlines: list[LevelOutline]
+class GameCode(Strict):
+    summary: str = Field(description="What was implemented / changed")
+    files: list[SourceFile]
 
 
-class Level(Strict):
-    index: int
-    name: str
-    cols: int
-    grid: list[str] = Field(description="Rows top->bottom; '0'-'5' bubble color, 'X' stone, '.' empty")
-    colors: list[int]
-    descent_interval: int
-    shot_limit: int
-    star_thresholds: list[int]
+class FilePlanItem(Strict):
+    path: str = Field(description="src/game/... .ts (or tests/... .test.ts)")
+    purpose: str
+    depends_on: list[str] = Field(description="Paths of other planned files this file imports")
+    exports: str = Field(description="Exact exported names with TypeScript signatures other files will use")
 
 
-class LevelSet(Strict):
-    template: str
-    levels: list[Level]
+class CodePlan(Strict):
+    overview: str = Field(description="How the code is organised and how the pieces interact")
+    files: list[FilePlanItem]
 
 
-# ---------------------------------------------------------------- Mechanics
-class MechanicsConfig(Strict):
-    template: str
-    grid_cols: int = 11
-    bubble_radius: int = 30
-    max_rows: int = 15
-    shooter_speed: float = 1500
-    min_aim_angle_deg: float = 12
-    snap_tolerance: float = 0.85
-    min_cluster: int = 3
-    lives: int = 3
-    scoring: ScoringRules
-    power_ups: list[PowerUpDesign]
-    danger_row: int = 13
-    swap_enabled: bool = True
-    aim_guide_segments: int = 18
-    custom_hooks: bool = False
+class CodeEdit(Strict):
+    path: str
+    find: str = Field(description="Exact snippet copied from the current file; must occur exactly once")
+    replace: str
 
 
-class HooksModule(Strict):
-    """LLM-authored optional extension module for the template's typed hook API."""
-
-    summary: str
-    typescript: str
+class CodeChanges(Strict):
+    summary: str = Field(description="What was changed and why")
+    edits: list[CodeEdit] = Field(description="Targeted find/replace edits to existing files (preferred)")
+    files: list[SourceFile] = Field(description="New files, or complete rewrites of a file ('' deletes it)")
 
 
 # ---------------------------------------------------------------- QA
+class VisionIssue(Strict):
+    severity: Literal["blocker", "major", "minor"]
+    owner: Literal["gameplay", "asset_gen"]
+    title: str
+    details: str
+    asset_keys: list[str] = Field(description="Asset keys involved (for art problems), else []")
+
+
+class VisionReview(Strict):
+    matches_request: bool = Field(description="Is this recognisably the game the user asked for?")
+    observed_genre: str
+    summary: str
+    requirement_checks: list[str] = Field(description="One line per must-have, in order: 'OK: ...' (visible), "
+                                          "'CODE: ...' (not visible, but implemented in the source; name the file and "
+                                          "function) or 'MISSING: ...' (neither)")
+    issues: list[VisionIssue]
+    quality_score: int = Field(ge=0, le=10)
+
+
 class BugReportItem(Strict):
     id: str
     check: str
@@ -247,7 +263,6 @@ class BugReportItem(Strict):
     title: str
     details: str
     evidence: list[str] = Field(default_factory=list)
-    level_index: int | None = None
 
 
 class BugReport(Strict):

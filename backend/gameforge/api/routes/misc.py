@@ -26,7 +26,7 @@ from gameforge.orchestrator.pipeline import AGENT_NAMES
 from gameforge.sandbox.executor import Sandbox
 from gameforge.storage.s3 import get_store
 from gameforge.tools.deploy.adapters import ADAPTERS
-from gameforge.tools.images.factory import resolve_image_provider_name
+from gameforge.tools.images.factory import resolve_image_model, resolve_image_provider_name
 from gameforge.tools.llm.factory import resolve_llm_provider_name
 
 router = APIRouter(tags=["system"])
@@ -162,7 +162,7 @@ def system_status(db: Session = Depends(get_db)):
                                   "the deterministic rule-based strategy; outputs are labelled 'deterministic'."})
     if img == "procedural":
         issues.append({"severity": "warning", "component": "images",
-                       "message": "No image-generation provider configured (set OPENAI_API_KEY or IMAGE_API_KEY). "
+                       "message": "No image-generation provider configured (set OPENAI_API_KEY, IMAGE_API_KEY or GEMINI_API_KEY). "
                                   "Assets are rendered procedurally and labelled 'procedural', not AI-generated."})
     if not sandbox_ok:
         issues.append({"severity": "error", "component": "sandbox", "message": sandbox_msg})
@@ -178,8 +178,8 @@ def system_status(db: Session = Depends(get_db)):
         "llm": {"provider": llm, "model": s.llm_model if llm == "anthropic" else s.openai_llm_model if llm == "openai" else None,
                 "configured": llm != "deterministic", "anthropic_key_set": bool(s.anthropic_api_key),
                 "openai_key_set": bool(s.openai_api_key)},
-        "images": {"provider": img, "model": s.image_model if img == "openai" else "pillow-procedural-v1",
-                   "configured": img != "procedural"},
+        "images": {"provider": img, "model": resolve_image_model(img), "configured": img != "procedural",
+                   "gemini_key_set": bool(s.gemini_api_key)},
         "sandbox": {**Sandbox().describe(), "available": sandbox_ok, "message": sandbox_msg},
         "deploy": {"provider": s.deploy_provider, "configured": deploy_ok, "message": deploy_msg,
                    "public": s.deploy_provider != "local" and deploy_ok},
@@ -260,20 +260,20 @@ def get_settings_api(db: Session = Depends(get_db)):
         "agent_models": {},
         "tool_permissions": DEFAULT_PERMISSIONS,
         "retry_policy": {"max_attempts": {"default": 3}},
-        "budgets": {"max_cost_usd_per_task": 3.0, "max_cost_usd_per_project": 25.0, "max_tokens_per_task": 600000,
+        "budgets": {"max_cost_usd_per_task": 3.0, "max_cost_usd_per_project": 5.0, "max_tokens_per_task": 600000,
                     "max_llm_calls_per_task": 16, "max_images_per_task": 24},
         "worker": {"concurrency": s.worker_concurrency},
-        "templates": {"bubble_pop": {"enabled": True, "status": "complete"},
-                      "brick_breaker": {"enabled": False, "status": "planned"},
-                      "match_three": {"enabled": False, "status": "planned"}},
+        "templates": {"game": {"enabled": True, "status": "generic 2D template (Phaser 3 + @gameforge/kit); all "
+                                                       "gameplay is generated per game"}},
     }
     return {k: {**defaults[k], **rows.get(k, {})} for k in SETTING_KEYS} | {
         "environment": {"llm_provider": resolve_llm_provider_name(), "llm_model": s.llm_model,
-                        "image_provider": resolve_image_provider_name(), "image_model": s.image_model,
+                        "image_provider": resolve_image_provider_name(), "image_model": resolve_image_model(),
                         "sandbox_mode": s.sandbox_mode, "deploy_provider": s.deploy_provider,
                         "max_fix_iterations": s.max_fix_iterations,
                         "secrets": {"ANTHROPIC_API_KEY": bool(s.anthropic_api_key),
                                     "OPENAI_API_KEY": bool(s.openai_api_key), "IMAGE_API_KEY": bool(s.image_api_key),
+                                    "GEMINI_API_KEY": bool(s.gemini_api_key),
                                     "VERCEL_TOKEN": bool(s.vercel_token)}}}
 
 

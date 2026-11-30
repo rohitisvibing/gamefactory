@@ -24,7 +24,7 @@ DEFAULT_BUDGETS = {
     "max_cost_usd_per_task": 3.0,
     "max_tokens_per_task": 600_000,
     "max_llm_calls_per_task": 16,
-    "max_cost_usd_per_project": 25.0,
+    "max_cost_usd_per_project": 5.0,
     "max_images_per_task": 24,
 }
 
@@ -158,7 +158,22 @@ class AgentContext:
     def has_llm(self) -> bool:
         return self._llm is not None and self.strategy == "llm"
 
-    def _check_budget(self) -> None:
+    def _project_spend(self) -> float:
+        """Live spend from the tool-call ledger: includes parallel tasks, earlier attempts and failed calls."""
+        from sqlalchemy import text
+
+        with session_scope() as s:
+            return float(s.execute(text("SELECT coalesce(sum((result->>'cost_usd')::numeric), 0) FROM tool_calls "
+                                        "WHERE project_id = :p"), {"p": self.project_id}).scalar() or 0)
+
+    def _worst_case(self, text_len: int, max_tokens: int, images: int = 0) -> float:
+        from gameforge.tools.llm.base import estimate_cost
+
+        assert self._llm
+        return estimate_cost(self._llm.model, 0, max_tokens, cache_write=text_len // 3 + images * 1600)
+
+    def _check_budget(self, reserve: float = 0.0) -> None:
+        """`reserve` is the worst-case cost of the call about to be made: refuse it if it could break the cap."""
         b = self.budgets
         if self.usage.calls >= b["max_llm_calls_per_task"]:
             raise BudgetExceeded(f"LLM call budget exhausted ({b['max_llm_calls_per_task']} calls)")
@@ -166,19 +181,24 @@ class AgentContext:
             raise BudgetExceeded(f"token budget exhausted ({b['max_tokens_per_task']})")
         if self.usage.cost_usd + self.image_cost >= b["max_cost_usd_per_task"]:
             raise BudgetExceeded(f"task cost budget exhausted (${b['max_cost_usd_per_task']})")
-        if self.project_cost_so_far + self.usage.cost_usd + self.image_cost >= b["max_cost_usd_per_project"]:
+        spent = max(self._project_spend(), self.project_cost_so_far + self.usage.cost_usd + self.image_cost)
+        if spent + reserve >= b["max_cost_usd_per_project"]:
             raise BudgetExceeded(f"project cost budget exhausted (${b['max_cost_usd_per_project']})")
 
     def llm_structured(self, system: str, prompt: str, output: type[T], *, effort: str = "medium",
-                       max_tokens: int | None = None) -> T:
+                       max_tokens: int | None = None, images: list[tuple[str, bytes]] | None = None) -> T:
         if not self.has_llm:
             raise RuntimeError("llm_structured called without an LLM provider")
-        self._check_budget()
+        reserve = self._worst_case(len(system) + len(prompt), max_tokens or self.settings.llm_max_tokens, len(images or []))
+        self._check_budget(reserve)
         assert self._llm
         with ToolCallRecorder(self, "llm.structured", {"schema": output.__name__, "model": self._llm.model,
-                                                       "effort": effort, "prompt": prompt}) as rec:
+                                                       "effort": effort, "prompt": prompt,
+                                                       "images": len(images or [])}) as rec:
+            rec.result = {"cost_usd": round(reserve, 5), "estimated": True}  # kept if the call fails
             result, usage = self._llm.structured(system, prompt, output, effort=effort,
-                                                 max_tokens=max_tokens or self.settings.llm_max_tokens)
+                                                 max_tokens=max_tokens or self.settings.llm_max_tokens,
+                                                 images=images)
             self.usage.add(usage)
             rec.result = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
                           "cost_usd": round(usage.cost_usd, 5), "notes": usage.notes}
