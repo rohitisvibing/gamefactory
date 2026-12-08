@@ -47,6 +47,41 @@ def _counts(db: Session, project_ids: list[str]) -> dict[str, dict[str, int]]:
     return out
 
 
+def latest_agent_status(rows: list[tuple[str, str, str]]) -> dict[str, dict[str, str]]:
+    """(project, agent, status) rows, oldest first -> each agent's current status. Superseded tasks don't count."""
+    out: dict[str, dict[str, str]] = {}
+    for pid, agent, status in rows:
+        if status != "superseded":
+            out.setdefault(pid, {})[agent] = status
+    return out
+
+
+def pick_cover(names: list[tuple[str, str]]) -> str | None:
+    """(artifact id, name) screenshots, newest first -> the best picture of the game itself from the newest build."""
+    if not names:
+        return None
+    build = names[0][1].split("/screenshots/")[0]
+    newest = [(i, n.rsplit("/", 1)[-1]) for i, n in names if n.split("/screenshots/")[0] == build]
+    for want in ("gameplay-b", "gameplay", "midplay", "play", "level"):
+        for i, n in sorted(newest, key=lambda x: x[1]):
+            if want in n and "complete" not in n:
+                return i
+    return newest[0][0]
+
+
+def _covers(db: Session, ids: list[str]) -> dict[str, str | None]:
+    by: dict[str, list[tuple[str, str]]] = {}
+    for pid, aid, name in db.execute(select(Artifact.project_id, Artifact.id, Artifact.name).where(
+            Artifact.project_id.in_(ids), Artifact.type == "screenshot").order_by(Artifact.created_at.desc())):
+        by.setdefault(pid, []).append((aid, name))
+    return {pid: pick_cover(v) for pid, v in by.items()}
+
+
+def _agents(db: Session, ids: list[str]) -> dict[str, dict[str, str]]:
+    return latest_agent_status([tuple(r) for r in db.execute(  # type: ignore[misc]
+        select(Task.project_id, Task.agent, Task.status).where(Task.project_id.in_(ids)).order_by(Task.created_at))])
+
+
 @router.post("", status_code=201)
 def create_project(body: ProjectCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
     options: dict[str, Any] = {"require_approval": body.require_approval}
@@ -71,7 +106,9 @@ def list_projects(status: str | None = None, limit: int = Query(100, le=500), db
         q = q.where(Project.status == status)
     rows = db.scalars(q).all()
     counts = _counts(db, [p.id for p in rows])
-    return [project_out(p, counts[p.id]) for p in rows]
+    ids = [p.id for p in rows]
+    agents, covers = _agents(db, ids), _covers(db, ids)
+    return [{**project_out(p, counts[p.id]), "agents": agents.get(p.id, {}), "cover": covers.get(p.id)} for p in rows]
 
 
 def _get(db: Session, pid: str) -> Project:
@@ -85,6 +122,7 @@ def _get(db: Session, pid: str) -> Project:
 def get_project(pid: str, db: Session = Depends(get_db)):
     p = _get(db, pid)
     out = project_out(p, _counts(db, [pid])[pid])
+    out["agents"], out["cover"] = _agents(db, [pid]).get(pid, {}), _covers(db, [pid]).get(pid)
     out["releases"] = [release_out(r) for r in db.scalars(select(Release).where(Release.project_id == pid)
                                                           .order_by(Release.created_at.desc()))]
     out["cost_usd"] = round(db.scalar(select(func.coalesce(func.sum(Task.cost_usd), 0.0))

@@ -3,7 +3,7 @@ import { ArtifactExplorer } from "@/components/views/artifacts";
 
 export default function Page() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading artifacts…</div>}>
+    <Suspense fallback={null}>
       <ArtifactExplorer />
     </Suspense>
   );

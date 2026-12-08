@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3300,http://localhost:3000"
 
     llm_provider: str = "auto"
-    llm_model: str = "claude-opus-5-5"
+    llm_model: str = "claude-sonnet-5-5"
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
     openai_base_url: str = "https://api.openai.com/v1"

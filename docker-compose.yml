@@ -10,7 +10,7 @@ x-backend-env: &backend-env
   PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8800}
   CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3300}
   LLM_PROVIDER: ${LLM_PROVIDER:-auto}
-  LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
+  LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}

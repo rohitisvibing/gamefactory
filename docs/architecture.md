@@ -1,8 +1,8 @@
 # GameForge architecture
 
 ```
-┌────────────── Web UI (Next.js, React Flow) ──────────────┐
-│ Dashboard · New request · Control room · Inspector ·      │
+┌────────────── Web UI (Next.js) ──────────────────────────┐
+│ Home · Workflow · Play · Files · Settings ·               │
 │ Artifact explorer · Game preview · Agents & harness       │
 └───────────────▲──────────────────────────┬───────────────┘
         SSE (/api/events/stream)     REST (/api/*)

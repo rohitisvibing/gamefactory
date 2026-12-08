@@ -49,95 +49,78 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
+  --celadon: #e4eae3;
+  --porcelain: #f5f8f4;
+  --bottle: #17332b;
+  --moss: #4f6259;
+  --marigold: #e3a008;
+  --brick: #a12f23;
 
-.dark {
-  --background: oklch(0.13 0.012 265);
-  --foreground: oklch(0.96 0.005 265);
-  --card: oklch(0.165 0.014 265);
-  --card-foreground: oklch(0.96 0.005 265);
-  --popover: oklch(0.17 0.015 265);
-  --popover-foreground: oklch(0.96 0.005 265);
-  --primary: oklch(0.72 0.17 285);
-  --primary-foreground: oklch(0.14 0.02 285);
-  --secondary: oklch(0.22 0.016 265);
-  --secondary-foreground: oklch(0.96 0.005 265);
-  --muted: oklch(0.2 0.014 265);
-  --muted-foreground: oklch(0.68 0.02 265);
-  --accent: oklch(0.24 0.02 265);
-  --accent-foreground: oklch(0.97 0.005 265);
-  --destructive: oklch(0.68 0.2 22);
-  --border: oklch(1 0 0 / 8%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.72 0.17 285 / 60%);
-  --chart-1: oklch(0.72 0.17 285);
-  --chart-2: oklch(0.78 0.14 195);
-  --chart-3: oklch(0.8 0.16 150);
-  --chart-4: oklch(0.82 0.15 80);
-  --chart-5: oklch(0.7 0.19 25);
-  --sidebar: oklch(0.115 0.012 265);
-  --sidebar-foreground: oklch(0.9 0.005 265);
-  --sidebar-primary: oklch(0.72 0.17 285);
-  --sidebar-primary-foreground: oklch(0.14 0.02 285);
-  --sidebar-accent: oklch(0.2 0.016 265);
-  --sidebar-accent-foreground: oklch(0.97 0.005 265);
-  --sidebar-border: oklch(1 0 0 / 7%);
-  --sidebar-ring: oklch(0.72 0.17 285 / 60%);
+  --background: var(--celadon);
+  --foreground: var(--bottle);
+  --card: var(--porcelain);
+  --card-foreground: var(--bottle);
+  --popover: var(--porcelain);
+  --popover-foreground: var(--bottle);
+  --primary: var(--bottle);
+  --primary-foreground: var(--porcelain);
+  --secondary: #d5ded5;
+  --secondary-foreground: var(--bottle);
+  --muted: #d5ded5;
+  --muted-foreground: var(--moss);
+  --accent: #d5ded5;
+  --accent-foreground: var(--bottle);
+  --destructive: var(--brick);
+  --border: #c3cfc4;
+  --input: #7d9085;
+  --ring: var(--bottle);
+  --radius: 0.25rem;
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
-  }
-  html {
-    @apply font-sans;
-  }
+  * { @apply border-border; }
+  html { @apply font-sans; }
+  body { @apply bg-background text-foreground; font-size: 1rem; line-height: 1.5; }
+  :where(a, button, summary, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--bottle); outline-offset: 3px; }
+  button, summary, select { cursor: pointer; }
+  ::selection { background: var(--bottle); color: var(--porcelain); }
 }
-/* ---------------------------------------------------------------- GameForge */
-.gf-grid-bg {
-  background-image: radial-gradient(oklch(1 0 0 / 5%) 1px, transparent 1px);
-  background-size: 22px 22px;
-}
-.gf-glow { box-shadow: 0 0 0 1px oklch(0.72 0.17 285 / 35%), 0 0 24px -4px oklch(0.72 0.17 285 / 45%); }
-.gf-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
-.gf-scroll::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 10%); border-radius: 8px; }
-@keyframes gf-pulse-ring { 0% { box-shadow: 0 0 0 0 oklch(0.78 0.14 195 / 55%); } 100% { box-shadow: 0 0 0 10px oklch(0.78 0.14 195 / 0%); } }
-.gf-running { animation: gf-pulse-ring 1.6s ease-out infinite; }
-@keyframes gf-shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
-.gf-shimmer { background: linear-gradient(90deg, transparent, oklch(0.78 0.14 195 / 35%), transparent); background-size: 200% 100%; animation: gf-shimmer 1.6s linear infinite; }
-.react-flow__attribution { display: none; }
+
+/* Links read as text with a rule under them; no colour, no arrow. */
+.link { text-decoration: underline; text-decoration-color: var(--input); text-underline-offset: 0.25em; text-decoration-thickness: 1px; }
+.link:hover { text-decoration-color: var(--bottle); }
+.page { margin-inline: auto; width: 100%; max-width: 75rem; padding-inline: 1.5rem; }
+@media (min-width: 768px) { .page { padding-inline: 4rem; } }
+.field { width: 100%; min-width: 0; border: 0; border-bottom: 1px solid var(--input); border-radius: 0; background: transparent; padding: 0.5rem 0; height: 2.75rem; font-size: 1rem; }
+select.field { appearance: none; padding-right: 1.5rem; background: linear-gradient(45deg, transparent 50%, var(--bottle) 50%) right 11px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, var(--bottle) 50%) right 6px center / 5px 5px no-repeat; }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+.field::placeholder { color: var(--moss); opacity: 1; }
+
+/* Nine tiles: one per agent, laid over the game's picture. */
+.tiles { position: relative; display: block; aspect-ratio: 1; width: 100%; overflow: hidden; border-radius: 4px; background: var(--border); }
+.tiles > img { position: absolute; inset: 0; height: 100%; width: 100%; object-fit: cover; }
+.tiles-grid { position: absolute; inset: 0; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: var(--seam, 4px); }
+.tile { background: var(--porcelain); transition: background-color 500ms ease, opacity 500ms ease; }
+.tiles[data-picture] .tiles-grid { box-shadow: none; }
+.tile[data-state="done"] { background: var(--bottle); }
+.tiles[data-picture] .tile[data-state="done"] { background: transparent; }
+.tile[data-state="working"] { background: var(--marigold); animation: breathe 2.4s ease-in-out infinite; }
+.tile[data-state="failed"] { background: var(--brick); }
+.tile[data-state="waiting"] { background: var(--porcelain); }
+.tiles[data-picture]:not([data-whole]) .tile { outline: calc(var(--seam, 4px) / 2) solid var(--celadon); }
+.tiles[data-whole] .tiles-grid { display: none; }
+@keyframes breathe { 50% { background-color: #f0cd7a; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.checker { background: repeating-conic-gradient(#dfe6de 0% 25%, #eef2ed 0% 50%) 0 0 / 16px 16px; }
+
+/* The crew. Only an agent that is really working moves. */
+.bot[data-state="working"] .bot-body { animation: bot-work 900ms ease-in-out infinite; }
+.bot[data-state="working"] .bot-eyes { animation: bot-blink 3.2s infinite; transform-origin: 32px 30px; }
+.bot[data-state="working"] { filter: drop-shadow(0 0 0.6rem #e3a008); }
+@keyframes bot-work { 50% { transform: translateY(-3px); } }
+@keyframes bot-blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+.packet { offset-rotate: 0deg; animation: packet 1.8s cubic-bezier(0.5, 0, 0.4, 1) infinite; }
+@keyframes packet { 0% { offset-distance: 0%; opacity: 0; } 15%, 85% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .packet { offset-distance: 50%; } }

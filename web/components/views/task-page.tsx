@@ -6,9 +6,5 @@ import { TaskInspector } from "@/components/gf/task-inspector";
 export function TaskPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const { id, subscribe } = useProject();
-  return (
-    <div className="mx-auto h-[calc(100vh-9.5rem)] max-w-5xl border-x border-border">
-      <TaskInspector key={taskId} projectId={id} taskId={taskId} subscribe={subscribe} full />
-    </div>
-  );
+  return <div className="page pb-24"><TaskInspector key={taskId} projectId={id} taskId={taskId} subscribe={subscribe} full /></div>;
 }

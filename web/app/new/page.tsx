@@ -1,5 +1,5 @@
-import { NewGameView } from "@/components/views/new-game";
+import { redirect } from "next/navigation";
 
 export default function Page() {
-  return <NewGameView />;
+  redirect("/");
 }

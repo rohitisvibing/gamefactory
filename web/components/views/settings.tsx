@@ -1,29 +1,42 @@
 "use client";
+ 
 import { useEffect, useState } from "react";
-import { Check, KeyRound, Loader2, Save } from "lucide-react";
-import { api } from "@/lib/api";
-import { AgentIcon } from "@/components/gf/status";
+import { api, API_URL, type Dashboard } from "@/lib/api";
+import { fmtDuration } from "@/lib/format";
 import { useSystemStatus } from "@/components/gf/app-shell";
+import { agentName } from "@/components/gf/tiles";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 
 type Agents = { tools: Record<string, string>; agents: { id: string; name: string; description: string; inputs: string[]; outputs: string[]; uses_llm: boolean; tools: string[]; model: string | null }[] };
 type Settings = Record<string, any>;
 
-function Section({ title, desc, children, onSave, saving, saved }: { title: string; desc: string; children: React.ReactNode; onSave?: () => void; saving?: boolean; saved?: boolean }) {
+const LIMITS: Record<string, string> = { max_cost_usd_per_project: "Dollars per game", max_cost_usd_per_task: "Dollars per step",
+  max_tokens_per_task: "Tokens per step", max_llm_calls_per_task: "AI calls per step", max_images_per_task: "Images per step" };
+const KEYS: Record<string, string> = { ANTHROPIC_API_KEY: "Anthropic", OPENAI_API_KEY: "OpenAI", IMAGE_API_KEY: "Image service", GEMINI_API_KEY: "Gemini", VERCEL_TOKEN: "Vercel" };
+
+function Section({ title, note, children, onSave, saving, saved }: { title: string; note?: string; children: React.ReactNode; onSave?: () => void; saving?: boolean; saved?: boolean }) {
   return (
-    <section className="rounded-xl border border-border bg-card/40">
-      <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-3.5">
-        <div><h2 className="text-sm font-medium">{title}</h2><p className="mt-0.5 text-xs text-muted-foreground">{desc}</p></div>
-        {onSave && <Button size="sm" variant="outline" onClick={onSave} disabled={saving} className="gap-1">{saving ? <Loader2 className="size-3.5 animate-spin" /> : saved ? <Check className="size-3.5 text-emerald-400" /> : <Save className="size-3.5" />}Save</Button>}
+    <section className="grid gap-x-10 gap-y-6 lg:grid-cols-[12rem_1fr]">
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <div className="min-w-0 max-w-3xl">
+        {children}
+        {note && <p className="mt-6 max-w-[64ch] text-muted-foreground">{note}</p>}
+        {onSave && <div className="mt-8 flex items-center gap-6"><Button variant="outline" onClick={onSave} disabled={saving}>Save</Button><span role="status">{saved ? "Saved" : ""}</span></div>}
       </div>
-      <div className="p-5">{children}</div>
     </section>
   );
 }
 
+function Rows({ rows }: { rows: [string, React.ReactNode][] }) {
+  return <dl className="grid grid-cols-[minmax(7rem,9rem)_1fr] sm:grid-cols-[14rem_1fr] gap-x-6 gap-y-3">{rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}</dl>;
+}
+
+function Num({ label, ...props }: { label: string } & React.ComponentProps<"input">) {
+  return <label className="grid grid-cols-[1fr_5rem] items-center gap-6"><span>{label}</span><input type="number" className="field" {...props} /></label>;
+}
+
 export function SettingsView() {
+  const [dash, setDash] = useState<Dashboard | null>(null);
   const [s, setS] = useState<Settings | null>(null);
   const [agents, setAgents] = useState<Agents | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -32,138 +45,78 @@ export function SettingsView() {
   const { status } = useSystemStatus(15000);
 
   useEffect(() => {
-    api<Settings>("/api/settings").then(setS);
-    api<Agents>("/api/agents").then(setAgents);
+    api<Settings>("/api/settings").then(setS).catch((e) => setErr(e.message));
+    api<Agents>("/api/agents").then(setAgents).catch((e) => setErr(e.message));
+    api<Dashboard>("/api/dashboard").then(setDash).catch(() => {});
   }, []);
 
   const save = async (key: string) => {
     if (!s) return;
     setSaving(key); setErr(null);
     try { await api(`/api/settings/${key}`, { method: "PUT", body: JSON.stringify({ value: s[key] }) }); setSaved(key); setTimeout(() => setSaved(null), 2000); }
-    catch (e: any) { setErr(e.message); } finally { setSaving(null); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setSaving(null); }
   };
   const upd = (key: string, fn: (v: any) => any) => setS((cur) => cur && { ...cur, [key]: fn(structuredClone(cur[key])) });
 
-  if (!s || !agents) return <div className="p-6 text-sm text-muted-foreground">Loading configuration…</div>;
+  if (!s || !agents) return err ? <p className="page text-destructive">Settings couldn’t be loaded. {err}</p> : null;
   const env = s.environment;
-  const toolIds = Object.keys(agents.tools);
-
+  const tools = Object.keys(agents.tools);
+  const sec = (key: string) => ({ onSave: () => save(key), saving: saving === key, saved: saved === key });
+  const noModel = env.llm_provider === "deterministic";
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Agents & harness</h1>
-        <p className="text-sm text-muted-foreground">Runtime configuration for the agent workforce. Secrets are read from environment variables only and are never shown or stored here.</p>
-      </div>
-      {err && <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{err}</div>}
+    <div className="page space-y-24 pb-24">
+      <h1 className="text-[2rem] leading-tight font-semibold">Settings</h1>
+      {err && <p role="alert" className="text-destructive">That wasn’t saved. {err}</p>}
 
-      <Section title="Providers" desc="Configured through environment variables (.env / docker compose). Restart the API and workers after changing them.">
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          {[
-            { k: "LLM", v: env.llm_provider, m: env.llm_provider === "deterministic" ? "rule-based fallback" : env.llm_model, ok: env.llm_provider !== "deterministic", hint: "ANTHROPIC_API_KEY or OPENAI_API_KEY (+ OPENAI_BASE_URL for compatible endpoints)" },
-            { k: "Image generation", v: env.image_provider, m: env.image_provider === "procedural" ? "Pillow renderer (labelled procedural)" : env.image_model, ok: env.image_provider !== "procedural", hint: "OPENAI_API_KEY / IMAGE_API_KEY (+ IMAGE_BASE_URL), or GEMINI_API_KEY; IMAGE_PROVIDER picks one" },
-            { k: "Sandbox", v: env.sandbox_mode, m: status?.sandbox.message ?? "", ok: env.sandbox_mode === "docker" && !!status?.sandbox.available, hint: "SANDBOX_MODE=docker and build the gameforge-sandbox image" },
-            { k: "Deployment", v: env.deploy_provider, m: status?.deploy.message ?? "", ok: env.deploy_provider !== "local" && !!status?.deploy.configured, hint: "DEPLOY_PROVIDER=vercel (VERCEL_TOKEN) or s3 (DEPLOY_S3_*)" },
-          ].map((p) => (
-            <div key={p.k} className={cn("rounded-lg border p-3", p.ok ? "border-emerald-500/25" : "border-amber-500/25")}>
-              <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{p.k}</div>
-              <div className="mt-1 font-mono text-sm">{p.v}</div>
-              <div className="mt-0.5 text-[11px] text-muted-foreground">{p.m}</div>
-              {!p.ok && <div className="mt-2 text-[11px] text-amber-300/90">Configure: {p.hint}</div>}
-            </div>
-          ))}
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {Object.entries(env.secrets as Record<string, boolean>).map(([k, v]) => (
-            <span key={k} className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px]", v ? "border-emerald-500/25 text-emerald-300" : "border-border text-muted-foreground")}>
-              <KeyRound className="size-3" />{k}: {v ? "set" : "not set"}
-            </span>
-          ))}
+      <Section title="Models and keys" note="Keys are set in the .env file. Restart the API and workers after changing them.">
+        <Rows rows={[
+          ["Writing and code", noModel ? <span key="m" className="text-destructive">None. Games can’t be made without one.</span> : env.llm_model],
+          ["Images", env.image_provider === "procedural" ? "Placeholder shapes, not AI" : env.image_model],
+          ["Build sandbox", status?.sandbox.available ? (status.sandbox.isolated ? "Isolated, working" : "Working, not isolated") : status?.sandbox.message ?? "Checking"],
+          ["Publishing", env.deploy_provider === "local" ? "This computer only" : `${env.deploy_provider}. ${status?.deploy.message ?? ""}`],
+          ...Object.entries(env.secrets as Record<string, boolean>).map(([k, v]): [string, React.ReactNode] => [`${KEYS[k] ?? k} key`, v ? "Set" : "Not set"]),
+        ]} />
+      </Section>
+
+      <Section title="Limits" {...sec("budgets")}>
+        <div className="max-w-md space-y-3">{Object.keys(s.budgets).map((k) => <Num key={k} label={LIMITS[k] ?? k} step="any" min={0} value={s.budgets[k]} onChange={(e) => upd("budgets", (v) => ({ ...v, [k]: Number(e.target.value) }))} />)}</div>
+      </Section>
+
+      <Section title="Agents" note="Leave a model blank to use the main one." {...sec("agent_models")}>
+        <div className="max-w-xl space-y-3">{agents.agents.filter((a) => a.uses_llm).map((a) => (
+          <label key={a.id} className="grid grid-cols-[8rem_1fr] items-center gap-6"><span>{agentName(a.id, a.name)}</span>
+            <input className="field" placeholder={env.llm_model} value={s.agent_models[a.id] ?? ""} onChange={(e) => upd("agent_models", (v) => { if (e.target.value) v[a.id] = e.target.value; else delete v[a.id]; return v; })} /></label>))}</div>
+      </Section>
+
+      <Section title="Attempts" note="How many times a step is tried before the game fails." {...sec("retry_policy")}>
+        <div className="grid gap-x-10 gap-y-3 sm:grid-cols-2">{["default", ...agents.agents.map((a) => a.id)].map((k) => (
+          <Num key={k} label={k === "default" ? "Every agent" : agentName(k)} min={1} max={10} placeholder={String(k === "default" ? 3 : s.retry_policy.max_attempts?.default ?? 3)} value={s.retry_policy.max_attempts?.[k] ?? ""}
+            onChange={(e) => upd("retry_policy", (v) => { v.max_attempts ??= {}; if (e.target.value) v.max_attempts[k] = Number(e.target.value); else delete v.max_attempts[k]; return v; })} />))}</div>
+      </Section>
+
+      <Section title="Workers" {...sec("worker")}>
+        <div className="max-w-md space-y-3">
+          <Num label="Steps at once, per worker" min={1} max={32} value={s.worker.concurrency} onChange={(e) => upd("worker", (v) => ({ ...v, concurrency: Number(e.target.value) }))} />
+          <p className="grid grid-cols-[1fr_5rem] gap-6"><span>Running now</span><span>{status?.workers.length ?? 0}</span></p>
         </div>
       </Section>
 
-      <Section title="Agent models" desc="Per-agent model override. Leave blank for the default model; enter “deterministic” to force the rule-based strategy for that agent."
-        onSave={() => save("agent_models")} saving={saving === "agent_models"} saved={saved === "agent_models"}>
-        <div className="grid gap-2 md:grid-cols-2">
-          {agents.agents.map((a) => (
-            <div key={a.id} className="flex items-center gap-3 rounded-lg border border-border/70 px-3 py-2">
-              <AgentIcon agent={a.id} className="size-4 text-muted-foreground" />
-              <div className="min-w-0 flex-1"><div className="text-xs font-medium">{a.name}</div><div className="truncate text-[11px] text-muted-foreground">{a.description}</div></div>
-              {a.uses_llm ? (
-                <Input className="h-7 w-44 font-mono text-[11px]" placeholder={env.llm_model} value={s.agent_models[a.id] ?? ""}
-                  onChange={(e) => upd("agent_models", (v) => { if (e.target.value) v[a.id] = e.target.value; else delete v[a.id]; return v; })} />
-              ) : <span className="w-44 text-right text-[11px] text-muted-foreground">tool-driven (no LLM)</span>}
-            </div>
-          ))}
+      <Section title="Tools" note="An agent can only use the tools ticked for it." {...sec("tool_permissions")}>
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Tools each agent can use">
+          <table className="w-full min-w-[46rem] text-left"><thead><tr><th scope="col" className="pb-4 font-normal text-muted-foreground">Agent</th>
+            {tools.map((t) => <th key={t} scope="col" title={agents.tools[t]} className="px-2 pb-4 align-bottom text-sm font-normal text-muted-foreground">{t === "llm" ? "AI" : t.replaceAll("_", " ")}</th>)}</tr></thead>
+            <tbody>{agents.agents.map((a) => <tr key={a.id}><th scope="row" className="py-2 pr-4 font-normal">{agentName(a.id, a.name)}</th>
+              {tools.map((t) => { const on = (s.tool_permissions[a.id] ?? []).includes(t); return (
+                <td key={t} className="px-2"><input type="checkbox" aria-label={`${agentName(a.id, a.name)}: ${t}`} checked={on} className="size-4 accent-[var(--bottle)]"
+                  onChange={() => upd("tool_permissions", (v) => { const cur = new Set(v[a.id] ?? []); if (on) cur.delete(t); else cur.add(t); v[a.id] = [...cur]; return v; })} /></td>); })}</tr>)}</tbody></table>
         </div>
       </Section>
 
-      <Section title="Tool permissions" desc="Which tools each agent may invoke through the harness. Calls outside an agent's allow-list fail with a permission error."
-        onSave={() => save("tool_permissions")} saving={saving === "tool_permissions"} saved={saved === "tool_permissions"}>
-        <div className="gf-scroll overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead><tr><th className="py-1.5 text-left font-medium text-muted-foreground">Agent</th>
-              {toolIds.map((t) => <th key={t} title={agents.tools[t]} className="px-1 py-1.5 text-center font-mono text-[10px] font-normal text-muted-foreground">{t}</th>)}</tr></thead>
-            <tbody>
-              {agents.agents.map((a) => (
-                <tr key={a.id} className="border-t border-border/50">
-                  <td className="py-1.5 pr-3">{a.name}</td>
-                  {toolIds.map((t) => {
-                    const on = (s.tool_permissions[a.id] ?? []).includes(t);
-                    return (
-                      <td key={t} className="px-1 text-center">
-                        <input type="checkbox" checked={on} className="size-3.5 accent-violet-400"
-                          onChange={() => upd("tool_permissions", (v) => { const cur = new Set(v[a.id] ?? []); if (on) cur.delete(t); else cur.add(t); v[a.id] = [...cur]; return v; })} />
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      <div className="grid gap-5 md:grid-cols-2">
-        <Section title="Retry policy" desc="Maximum attempts per task (exponential backoff 5s → 120s)." onSave={() => save("retry_policy")} saving={saving === "retry_policy"} saved={saved === "retry_policy"}>
-          <div className="grid grid-cols-2 gap-2">
-            {["default", ...agents.agents.map((a) => a.id)].map((k) => (
-              <label key={k} className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-muted-foreground">{k}</span>
-                <Input type="number" min={1} max={10} className="h-7 w-16 text-xs" value={s.retry_policy.max_attempts?.[k] ?? ""} placeholder={k === "default" ? "3" : "—"}
-                  onChange={(e) => upd("retry_policy", (v) => { v.max_attempts ??= {}; if (e.target.value) v.max_attempts[k] = Number(e.target.value); else delete v.max_attempts[k]; return v; })} />
-              </label>
-            ))}
-          </div>
-        </Section>
-        <div className="space-y-5">
-          <Section title="Execution budgets" desc="Enforced by the harness before every LLM/image call." onSave={() => save("budgets")} saving={saving === "budgets"} saved={saved === "budgets"}>
-            <div className="grid gap-2">
-              {Object.keys(s.budgets).map((k) => (
-                <label key={k} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono text-muted-foreground">{k}</span>
-                  <Input type="number" step="any" className="h-7 w-28 text-xs" value={s.budgets[k]} onChange={(e) => upd("budgets", (v) => ({ ...v, [k]: Number(e.target.value) }))} />
-                </label>
-              ))}
-            </div>
-          </Section>
-          <Section title="Worker concurrency" desc="Parallel tasks per worker process (applied live)." onSave={() => save("worker")} saving={saving === "worker"} saved={saved === "worker"}>
-            <label className="flex items-center justify-between text-xs"><span className="text-muted-foreground">tasks per worker</span>
-              <Input type="number" min={1} max={32} className="h-7 w-20 text-xs" value={s.worker.concurrency} onChange={(e) => upd("worker", (v) => ({ ...v, concurrency: Number(e.target.value) }))} /></label>
-            <div className="mt-2 text-[11px] text-muted-foreground">{status?.workers.length ?? 0} active worker process(es). Scale out with <code>docker compose up --scale worker=N</code>.</div>
-          </Section>
-        </div>
-      </div>
-
-      <Section title="Game templates" desc="Templates available to the Game Architect.">
-        <div className="grid gap-2 md:grid-cols-3">
-          {Object.entries(s.templates as Record<string, { enabled: boolean; status: string }>).map(([k, v]) => (
-            <div key={k} className="rounded-lg border border-border/70 p-3 text-xs">
-              <div className="font-mono">{k}</div>
-              <div className={cn("mt-1", v.enabled ? "text-emerald-300" : "text-muted-foreground")}>{v.enabled ? "enabled" : "not yet available"} · {v.status}</div>
-            </div>
-          ))}
-        </div>
-      </Section>
+      {dash && <Section title="Totals">
+        <Rows rows={[["Games", dash.projects_total], ["Ready to play", dash.completed], ["Failed", dash.failed], ["Being made", dash.active_jobs],
+          ["Files", dash.artifacts_total.toLocaleString()], ["Average time", fmtDuration(dash.avg_generation_seconds)], ["Estimated spend", `$${dash.total_cost_usd.toFixed(2)}`]]} />
+      </Section>}
+      <a className="link inline-block" href={`${API_URL}/docs`} target="_blank" rel="noreferrer">API reference</a>
     </div>
   );
 }

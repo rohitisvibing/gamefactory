@@ -1,185 +1,152 @@
-# GameForge — an autonomous game software factory
+# GameForge
 
-Describe any 2D game in plain language. A workforce of nine specialised agents writes the spec, designs the game
-(rules, entities, controls, levels, art list), generates the art, **writes the game's entire source code**,
-type-checks, builds and **plays it in a real browser**, reviews the screenshots against your request, routes bugs
-back to the agent responsible, and releases a playable build. There is no fixed engine or genre template: a
-platformer request produces a platformer, a twin-stick shooter request produces a twin-stick shooter.
-All of it runs in the background on durable workers. The control room shows every task, artifact, tool call and log
-as it happens.
+Describe a 2D game in a sentence or two. Nine AI agents design it, draw it, write its code, play it in a real
+browser, and check the result against what you asked for. If it isn't the game you described, it doesn't ship.
 
-```
-request ─▶ Spec ─▶ Architect ─▶ Game Designer ─┬▶ Art Director ─▶ Asset Generator ──────────┐
-                                               └▶ Gameplay Engineer (writes + self-tests code) ┴▶ Assembly ─▶ QA ─▶ [approval] ─▶ Release
-                                                          ▲                                                    │
-                                                          └────────── fix loop (bugs + screenshots) ───────────┘
-```
+![GameForge making a game: nine agents drawn as robots, with the Art director and Engineer working in parallel, beside the live log](blog/screenshots/app/02-workflow-live.webp)
+
+There is no game template underneath. Ask for a platformer and the agents write a platformer; ask for a match-3 and
+they write a match-3. Every game gets its own source code, its own art and its own QA run.
+
+## What you get
+
+- **A playable game** in your browser, with a menu, levels, pause, game over and victory screens, and touch controls.
+- **The whole making of it**, live: which agent is working, what it is doing, every file it writes and every tool it calls.
+- **Proof it matches your request.** Each requirement you wrote is checked against screenshots and the source code.
+- **Everything it produced**, versioned and downloadable: the design, the art, the TypeScript source and the build.
+
+| Home | What QA checked |
+|---|---|
+| ![The home page: a prompt to describe a game, above covers of the games already made](blog/screenshots/app/01-home.webp) | ![Garden Merge's requirements, each ticked, some confirmed in the code rather than on screen](blog/screenshots/app/06-requirements.webp) |
 
 ## Quick start
 
-Requirements: Docker (with Compose). Docker Desktop on macOS works.
+You need [Docker](https://docs.docker.com/get-docker/) with Compose, an [Anthropic API key](https://console.anthropic.com/),
+and ideally a [Gemini API key](https://aistudio.google.com/apikey) for the art. Give Docker at least 8 GB of memory:
+games are built and tested in containers, and in testing builds were killed for lack of memory at 6 GB.
 
 ```bash
-cp .env.example .env          # add ANTHROPIC_API_KEY (required); GEMINI_API_KEY or OPENAI_API_KEY for art
-make up                       # builds the sandbox image + api, 2 workers, web, postgres, s3
-open http://localhost:3300    # dashboard          (API docs: http://localhost:8800/docs)
+git clone https://github.com/rohitisvibing/gamefactory.git
+cd gamefactory
+cp .env.example .env          # then set ANTHROPIC_API_KEY, and GEMINI_API_KEY for AI art
+make up                       # builds and starts everything; the first run takes several minutes
 ```
 
-Host ports default to **3300** (web), **8800** (API), **55432** (Postgres) and **58333** (S3). They were chosen to
-avoid ports already in use on the development machine. Change them via `WEB_HOST_PORT`, `API_HOST_PORT`,
-`POSTGRES_HOST_PORT` and `S3_HOST_PORT`. If you change the API port, also set `PUBLIC_API_URL`,
-`NEXT_PUBLIC_API_URL` and `CORS_ORIGINS`.
+Open **http://localhost:3300**, describe a game, and press **Make game**. You'll go straight to its workflow and can
+watch it being made. When it's done, play it on the **Play** tab.
 
-Then click **Create new game**, describe a game (or pick an example such as *Lantern Knight*), and submit. You land back on the
-dashboard right away. Open the job to watch the DAG fill in live, click any agent to inspect it, browse the
-artifacts, and play the game on the **Play** tab once Assembly finishes. A full run usually takes 10-25 minutes; writing and
-self-testing the game code is the longest step. Run several jobs at once: workers share the queue.
+To stop it, run `make down`. Your games are kept in Docker volumes; `docker compose down -v` deletes them.
 
-### Local development (without containerising the app)
+### What a game costs and how long it takes
 
-```bash
-make infra sandbox-image      # postgres + s3 in docker, build the sandbox image
-make api                      # terminal 1 (applies migrations)
-make worker                   # terminal 2 (start as many as you like)
-make web                      # terminal 3
+Each game makes a few dozen AI calls and draws around ten images. With the default model, Claude Sonnet 5.5, and
+Gemini art, a game has cost **about $1.50 to $2.50** and takes **10 to 30 minutes**, longer when QA sends it back for
+repairs. Every game is capped at **$5**: if it reaches that, it stops rather than spending more. Change the cap per
+game under **Options**, or for all games in **Settings**. Costs are estimates from the price table in
+`backend/gameforge/tools/llm/base.py`; your provider's billing is the final word.
+
+Without an image key, the art is simple placeholder shapes, clearly labelled as not AI-made.
+
+## How it works
+
+```
+your description
+  → Spec → Architect → Designer ─┬→ Art director → Artist ─┐
+                                 └→ Engineer ──────────────┴→ Assembly → QA → Release → playable game
+                                       ↑                                    │
+                                       └──── bugs and screenshots ──────────┘
 ```
 
-## Environment variables
-
-See `.env.example` for the full list. Key ones:
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `LLM_PROVIDER` | `auto` | `anthropic` / `openai` (any OpenAI-compatible endpoint); `auto` picks whichever key is set. An LLM is required |
-| `ANTHROPIC_API_KEY`, `LLM_MODEL` | –, `claude-opus-5-5` | Claude provider (official SDK; structured outputs and the server-side refusal fallback) |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_LLM_MODEL` | – | OpenAI-compatible chat provider |
-| `IMAGE_PROVIDER`, `IMAGE_MODEL`, `IMAGE_API_KEY`, `IMAGE_BASE_URL` | `auto`, `gpt-image-1` | Image generation: `openai` / `gemini` / `procedural`; `auto` picks OpenAI, then Gemini, then the procedural renderer |
-| `GEMINI_API_KEY`, `GEMINI_IMAGE_MODEL`, `GEMINI_IMAGE_API` | –, `gemini-nano-banana-2.1`, `interactions` | Google Gemini (Nano Banana) image generation; use `generate_content` for legacy models |
-| `SANDBOX_MODE` | `docker` | `docker` (isolated) or `local` (dev-only subprocess, **not** isolated) |
-| `SANDBOX_CPUS`, `SANDBOX_MEMORY`, `SANDBOX_TIMEOUT_SECONDS` | `2`, `2g`, `600` | Sandbox limits |
-| `WORKER_CONCURRENCY`, `WORKER_REPLICAS`, `LEASE_SECONDS` | `4`, `2`, `90` | Throughput and crash recovery |
-| `MAX_FIX_ITERATIONS` | `3` | QA correction loops before a project fails |
-| `DEPLOY_PROVIDER` | `local` | `local` preview, `vercel` (`VERCEL_TOKEN`, `VERCEL_TEAM_ID`), `s3` (`DEPLOY_S3_BUCKET`, `DEPLOY_S3_PUBLIC_BASE_URL`) |
-| `DATABASE_URL`, `S3_*` | compose services | Postgres and any S3-compatible store |
-
-Secrets come only from the environment. The API reports only whether each secret is set, and the UI shows missing
-configuration as notices.
-
-## What is implemented
-
-**Orchestration.** A durable Postgres queue (`SELECT … FOR UPDATE SKIP LOCKED`), task leases with heartbeats, and
-reclaim of tasks from dead workers. The architect's plan is expanded into a DAG, independent branches run in
-parallel, and runs are prioritised by stage. Also: exponential-backoff retries, idempotency keys, cancellation, a
-manual approval gate, manual retry, and owner-routed fix loops with superseding of stale tasks. See
-`docs/architecture.md`.
-
-**Agent harness.** Per-agent context assembly, a tool registry with role permissions, and recorded tool calls with
-secrets redacted. Also: token, cost, call and image budgets, task timeouts, Pydantic-validated structured outputs
-with repair re-prompts, versioned artifacts with provenance and validation status, project memory, and live logs.
-
-**Agents.** Spec, Architect, Game Designer, Art Director, Asset Generator, Gameplay Engineer, Assembly, QA, Release.
-Every design and code agent needs an LLM; there is no rule-based or template fallback (without a provider the
-project fails at the spec step with a clear message).
-
-**No fixed engine.** The Gameplay Engineer writes all of the game - scenes, entities, rules, every level, controls,
-HUD, pause and end screens - in TypeScript on Phaser 3.90. It verifies its own code in the sandbox (strict `tsc`,
-unit tests, production build and a short browser playtest with placeholder art) and repairs failures before
-handing over. The only shared code is `@gameforge/kit` (`packages/kit`): boot/scaling, generated-asset loading,
-buttons/labels, synthesised sound effects, persistence and the QA TestBridge. `packages/kit/CONTRACT.md` is the
-contract each game follows so QA can play it; `packages/kit/example/` is a small reference game.
-
-**Assets.** The designer decides which images the game needs (player, enemies, tiles, items, backgrounds, icons).
-A pluggable image provider renders them: Google Gemini image generation, the OpenAI Images API, or procedural
-placeholder art labelled `procedural`. Gemini can't output transparency, so sprites are generated on a flat
-magenta backdrop that is keyed out locally (border-connected flood fill plus edge colour un-mixing). Processing
-trims, fits each image to its designed size (aspect preserved), masks round assets and validates the result.
-
-**QA.** Strict type-check, Vitest, and a genre-agnostic Playwright playtest in sandboxed Chromium that plays the
-game with the controls it declares (every input must change the game state, 30 s of play, pause, level complete,
-victory, game over, mobile layout, console errors). Then a **visual review**: Claude sees the screenshots next to
-the original request and must confirm it is recognisably the requested game, checking each must-have. Mismatches
-and bugs go back to the Gameplay Engineer (with the screenshots) or the Asset Generator.
-
-**Release.** QA verdict verification, a release bundle, and deploy adapters (local preview, S3 static site, Vercel).
-A deployment is reported as public only after its URL is verified reachable. Local previews are always labelled
-"not a public deployment".
-
-**Versioning.** Every build is committed to a per-project git repository (commit SHA in `build-manifest.json`),
-plus `source.zip`.
-
-**UI.** Seven screens: dashboard, new request, live control room (React Flow DAG plus event feed), execution
-inspector, artifact explorer with version history and image gallery, game preview with QA/deploy status and
-screenshots, and agent/harness configuration.
-
-## Integrations that need credentials
-
-| Integration | Status |
+| Agent | Does |
 |---|---|
-| Anthropic Claude (`ANTHROPIC_API_KEY`) | Implemented with the official SDK (structured JSON-schema output, effort, refusal fallback). **Not exercised in this build: no key was available.** |
-| OpenAI-compatible chat (`OPENAI_API_KEY`) | Implemented over HTTP (`response_format: json_schema`). Not exercised live. |
-| OpenAI Images (`OPENAI_API_KEY` / `IMAGE_API_KEY`) | Implemented (`/images/generations`, transparent backgrounds). Not exercised live. |
-| Google Gemini images (`GEMINI_API_KEY`) | Implemented (Interactions API with image output and aspect ratio; legacy `generateContent`; backdrop keying). Not exercised live. |
-| Vercel (`VERCEL_TOKEN`) | Implemented (v13 deployments with inline files, readiness polling, reachability probe). Not exercised live. |
-| S3 static hosting (`DEPLOY_S3_*`) | Implemented with a reachability check. Not exercised live. |
+| Spec | Turns your description into a spec, including a list of concrete must-haves |
+| Architect | Plans the scenes and modules for this game |
+| Designer | Rules, characters, controls, every level, screens, and the list of images needed |
+| Art director, Artist | A visual style, then every image, generated, cut out, sized and checked |
+| Engineer | Writes the game's entire TypeScript source on Phaser 3, then builds and plays it in a sandbox and fixes what breaks |
+| Assembly | Combines code and art into a production build |
+| QA | Plays the build with its own controls, then has Claude compare screenshots and source with your request |
+| Release | Packages the build that passed |
 
-An LLM provider is required to generate games. Without an image key the art is procedural placeholder art,
-labelled `procedural`, never `ai`.
+When QA rejects a build, each bug goes back to the agent responsible, and the game is rebuilt and tested again, up to
+three times. If it still fails, the game fails; nothing else is shipped in its place.
 
-## Automated tests (results from this build)
+Some details worth knowing:
 
-| Suite | Command | Result |
+- **Generated code never runs on your machine directly.** Builds and playtests run in throwaway containers with no
+  network access, capped CPU and memory, and no Linux capabilities.
+- **Jobs survive restarts.** Postgres is the work queue. If a worker dies mid-task, another picks the task up.
+- **Agents don't chat.** They pass versioned files to each other, so you can see exactly which version of the design a
+  build used.
+- **Every game follows a small contract** (`packages/kit/CONTRACT.md`) that lets one QA bot play games it has never seen.
+
+[docs/architecture.md](docs/architecture.md) has the full design, [docs/api.md](docs/api.md) the REST API, and
+[docs/events.md](docs/events.md) the live event stream.
+
+## Configuration
+
+Settings live in `.env`. See [`.env.example`](.env.example) for the full list. The ones you're most likely to change:
+
+| Setting | Default | What it does |
 |---|---|---|
-| Backend unit | `make test-unit` | **31 passed** (design validation, code policy checks, edit application, file ordering, asset processing and keying, Gemini/Anthropic providers incl. stream retries, routing, host-suspend detection, schemas) |
-| Kit + example | `make test-kit` | strict `tsc` clean and `vite build` of the kit with its example game |
-| Integration | `make test-integration` | **5 passed** (about 2-4 min) (exclusive claims, lease reclaim, reclaim-after-cancel, cancellation, and a full pipeline with a scripted LLM: sandbox self-test → build → QA catches an injected type error → Gameplay Engineer fix → playtest + visual review pass → release) |
-| Web | `npm run lint`, `tsc` | clean |
+| `ANTHROPIC_API_KEY` | none | **Required.** Or use `OPENAI_API_KEY` with any OpenAI-compatible model |
+| `LLM_MODEL` | `claude-sonnet-5-5` | The model the agents use |
+| `GEMINI_API_KEY` | none | AI art with Gemini. `OPENAI_API_KEY` or `IMAGE_API_KEY` uses OpenAI Images instead |
+| `MAX_FIX_ITERATIONS` | `3` | Repair rounds before a game fails |
+| `WORKER_REPLICAS`, `WORKER_CONCURRENCY` | `2`, `4` | How many games and steps run at once |
+| `DEPLOY_PROVIDER` | `local` | `local` serves games from your machine only. `vercel` or `s3` publish them, with `VERCEL_TOKEN` or `DEPLOY_S3_*` |
+| `WEB_HOST_PORT`, `API_HOST_PORT` | `3300`, `8800` | If you change the API port, also update `PUBLIC_API_URL`, `NEXT_PUBLIC_API_URL` and `CORS_ORIGINS` |
 
-Live runs (Claude Sonnet 5.5 + Gemini; costs are estimates from the price table in `tools/llm/base.py`):
+Restart after changing `.env`: `docker compose up -d`. Keys are read from the environment only. The app reports
+whether a key is set, never its value.
 
-* **Lantern Knight** (platformer): released, 18/18 checks, about $1.53. Reviewed under an earlier, weaker QA gate: the
-  review listed the exit door as MISSING (it exists in the code but was off screen) and that did not block release.
-  The released build also has leftover magenta in its windows. It has not been re-run under the current gate.
-* **Garden Merge** (match-3): **not released**, about $2.18. All 12 must-haves were confirmed (8-9 on screen, the rest
-  by reading the source), but QA rejected the build because the grid overlaps the board frame. The repair could not
-  be verified: the sandbox build was killed for lack of memory (exit 137, Docker VM 5.8 GB shared with other stacks).
+## Development
 
-No game has yet been released end to end under the current QA gate.
+Run the parts locally instead of in containers:
 
-## Known limitations
+```bash
+make infra sandbox-image      # Postgres and storage in Docker, plus the build sandbox
+make api                      # terminal 1
+make worker                   # terminal 2, run as many as you like
+make web                      # terminal 3, http://localhost:3300
+```
 
-* 2D only (Phaser 3). Games are single-player and run in the browser.
-* Generated games are as good as the model's code: the sandbox self-test, playtest and visual review catch
-  crashes, broken flows, unresponsive controls and games that don't match the request, but not every balance or
-  fun problem. A request can fail after `MAX_FIX_ITERATIONS` correction loops; there is no fallback game.
-* QA reaches the end screens through each game's own `debugWin`/`debugLose` hooks (recorded in the report); it does
-  not prove every level is beatable by a human.
-* Reference images are stored as artifacts but not yet passed to the Art Director or image models.
-* Workers need the Docker socket to start sandboxes, which is a privileged host capability. In production use a
-  rootless or remote Docker daemon, gVisor, or Firecracker (for example, a sandbox service).
-* Single tenant: there is no authentication or authorisation on the API/UI yet.
-* Audio is synthesised SFX only (no music track).
+Tests:
 
-## Recommended next milestones
-
-1. Run with real Claude and image keys. Add evals for spec, design and hooks quality, plus prompt caching across
-   agent calls.
-2. Brick Breaker and Match Three plugins + templates, with agent strategies per genre.
-3. Multimodal Art Director: reference images in, a vision-model QA pass on screenshots out (visual defect
-   detection).
-4. A stronger QA bot (search-based solver) to certify every level winnable within its shot limit.
-5. Auth, multi-tenant projects, per-tenant budgets and a cost dashboard.
-6. Harden the sandbox (gVisor/Firecracker, egress allow-list for dependency installs, dependency scanning).
-7. Temporal or Vercel Workflow as an alternative orchestration backend behind the same orchestrator interface.
-
-## Repository layout
+```bash
+make test                     # backend unit tests, plus type-checking and building the example game
+make test-integration         # the queue, crash recovery, and a full game made with a scripted stand-in for the
+                              # model, including a planted bug that QA must catch. Needs `make infra sandbox-image`
+                              # and no other workers running. Costs nothing.
+make lint                     # web app
+```
 
 ```
-backend/            FastAPI API, orchestrator, workers, harness, agents, providers, sandbox executor, alembic, tests
-packages/kit/       @gameforge/kit — thin Phaser helpers + QA bridge, CONTRACT.md, example game
-packages/templates/ generic Vite game project the Assembly agent fills with generated code and art
-qa/                 Playwright playtest driven by the QA agent inside the sandbox
-sandbox/            Isolated build/test image (Node, Vite, TS, Vitest, Playwright/Chromium)
-web/                Next.js + Tailwind + shadcn/ui + React Flow control room
-infra/              S3 gateway configuration
-docs/               architecture.md, api.md, events.md
+backend/              API, orchestrator, workers, agents, AI and image providers, sandbox, tests
+packages/kit/         the thin layer every game is built on, its contract, and an example game
+packages/templates/   the empty game project Assembly fills with generated code and art
+qa/                   the browser playtest QA runs inside the sandbox
+sandbox/              the isolated build and test image
+web/                  the web app (Next.js)
+docs/                 architecture, API and events
 ```
+
+## Status and limitations
+
+GameForge is a working prototype. It has made a platformer and a match-3 from plain descriptions with Claude and
+Gemini. *Garden Merge*, the match-3, passed every check and the requirement review, though an operator restarted its
+run along the way. A brand-new request may still need several repair rounds, or fail.
+
+- **2D, single-player, browser games only.**
+- **QA proves the game works, not that it's fun.** It reaches win and lose screens through test hooks each game
+  provides, so it doesn't prove every level can be beaten.
+- **Reference images** you attach are stored but not yet used by the art agents.
+- **Workers use the Docker socket** to start sandboxes. That's fine on your own machine; for a shared server, use a
+  rootless or remote Docker daemon, or a sandbox service.
+- **No accounts or sign-in.** Run it locally or behind your own access control.
+- **Sound is simple synthesised effects.** No music.
+
+## License
+
+No license has been granted. The code is public to read, but all rights are reserved: you may not copy, modify or
+distribute it without permission.

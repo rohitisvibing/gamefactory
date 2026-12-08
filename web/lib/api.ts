@@ -15,7 +15,7 @@ export type Project = {
   summary: { play_url?: string; public_url?: string | null; build_version?: number; qa?: Record<string, number> };
   error: string | null; memory: { notes?: { agent: string; note: string }[] }; created_at: string; updated_at: string;
   started_at: string | null; completed_at: string | null; duration_s: number | null;
-  task_counts: Record<string, number>; releases?: Release[]; cost_usd?: number; tokens?: number;
+  task_counts: Record<string, number>; agents?: Record<string, string>; cover?: string | null; releases?: Release[]; cost_usd?: number; tokens?: number;
 };
 
 export type ArtifactRef = { id: string; name: string; type: string; version: number; provenance: string };
